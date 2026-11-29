@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
-const { Op } = require('sequelize');
+const { Op, QueryTypes } = require('sequelize');
 const Empresa = require('../models/Empresa');
 const AccesoCliente = require('../models/accesoCliente.model');
 const DBManager = require('../utils/DBManager');
@@ -27,6 +27,62 @@ function requireJwtSecret() {
     throw err;
   }
   return secret;
+}
+
+function campo(row, ...keys) {
+  if (!row) return undefined;
+  for (const key of keys) {
+    if (row[key] != null) return row[key];
+  }
+  return undefined;
+}
+
+function ctxPedido(req) {
+  if (req.portalVendedor?.codigo) {
+    return { origen: 'vendedor', vendedorCodigo: req.portalVendedor.codigo };
+  }
+  return { origen: 'cliente', vendedorCodigo: null };
+}
+
+function payloadEmpresa(empresa, datos) {
+  return {
+    slug: empresa.portal_slug,
+    nombre: datos?.RazonSocial || empresa.nombre,
+    logoUrl: datos?.LogoURL || null
+  };
+}
+
+function payloadCliente(cliente) {
+  if (!cliente) return null;
+  return {
+    codigo: cliente.Codigo,
+    nombre: cliente.Descripcion || cliente.NombreFantasia || cliente.Codigo,
+    fantasia: cliente.NombreFantasia || null
+  };
+}
+
+function tokenCliente(empresa, clienteCodigo) {
+  return jwt.sign(
+    {
+      tipo: 'cliente',
+      empresaId: empresa.id,
+      clienteCodigo,
+      slug: empresa.portal_slug
+    },
+    requireJwtSecret(),
+    { expiresIn: '7d' }
+  );
+}
+
+function tokenVendedor(empresa, vendedorCodigo, clienteCodigo) {
+  const payload = {
+    tipo: 'vendedor_portal',
+    empresaId: empresa.id,
+    vendedorCodigo,
+    slug: empresa.portal_slug
+  };
+  if (clienteCodigo) payload.clienteCodigo = clienteCodigo;
+  return jwt.sign(payload, requireJwtSecret(), { expiresIn: '12h' });
 }
 
 exports.infoEmpresa = async (req, res) => {
@@ -89,29 +145,13 @@ exports.login = async (req, res) => {
     await acceso.update({ ultimoIngreso: new Date() });
 
     const datos = await models.DatosEmpresa.findOne();
-    const token = jwt.sign(
-      {
-        tipo: 'cliente',
-        empresaId: empresa.id,
-        clienteCodigo: cliente.Codigo,
-        slug: empresa.portal_slug
-      },
-      requireJwtSecret(),
-      { expiresIn: '7d' }
-    );
 
     return res.json({
       success: true,
-      token,
-      cliente: {
-        codigo: cliente.Codigo,
-        nombre: cliente.Descripcion || cliente.NombreFantasia || cliente.Codigo
-      },
-      empresa: {
-        slug: empresa.portal_slug,
-        nombre: datos?.RazonSocial || empresa.nombre,
-        logoUrl: datos?.LogoURL || null
-      }
+      token: tokenCliente(empresa, cliente.Codigo),
+      rol: 'cliente',
+      cliente: payloadCliente(cliente),
+      empresa: payloadEmpresa(empresa, datos)
     });
   } catch (error) {
     console.error('Error login portal:', error);
@@ -120,27 +160,149 @@ exports.login = async (req, res) => {
   }
 };
 
+exports.loginVendedor = async (req, res) => {
+  try {
+    const slug = String(req.body.slug || '').trim().toLowerCase();
+    const vendedorCodigo = String(req.body.vendedorCodigo || req.body.codigo || '').trim();
+    const password = String(req.body.password || req.body.clave || '').trim();
+
+    if (!slug || !vendedorCodigo || !password) {
+      return res.status(400).json({ success: false, error: 'Completá código y contraseña' });
+    }
+
+    const empresa = await Empresa.findOne({ where: { portal_slug: slug, estado: 'activo' } });
+    if (!empresa) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+
+    const sequelize = await DBManager.getConnectionWithConfig(empresa);
+    const [row] = await sequelize.query(
+      'SELECT * FROM t_vendedores WHERE codigo = ? LIMIT 1',
+      {
+        replacements: [vendedorCodigo],
+        type: QueryTypes.SELECT
+      }
+    );
+    const codigo = campo(row, 'Codigo', 'codigo');
+    const activo = Number(campo(row, 'Activo', 'activo'));
+    const clave = String(campo(row, 'Clave', 'clave') || '').trim();
+
+    if (!codigo || activo !== 1 || clave !== password) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+
+    const models = modelosDe(sequelize);
+    const datos = await models.DatosEmpresa.findOne();
+    const vendedor = {
+      codigo,
+      nombre: campo(row, 'Descripcion', 'descripcion') || codigo
+    };
+
+    return res.json({
+      success: true,
+      token: tokenVendedor(empresa, codigo, null),
+      rol: 'vendedor',
+      vendedor,
+      cliente: null,
+      empresa: payloadEmpresa(empresa, datos)
+    });
+  } catch (error) {
+    console.error('Error login vendedor portal:', error);
+    const status = error.status || 500;
+    return res.status(status).json({ success: false, error: error.message || 'Error al iniciar sesión' });
+  }
+};
+
 exports.me = async (req, res) => {
   try {
-    const cliente = await req.models.Cliente.findByPk(req.portalCliente.codigo);
+    const cliente = req.portalCliente?.codigo
+      ? await req.models.Cliente.findByPk(req.portalCliente.codigo)
+      : null;
     const datos = await req.models.DatosEmpresa.findOne();
     return res.json({
       success: true,
       data: {
-        cliente: {
-          codigo: cliente?.Codigo,
-          nombre: cliente?.Descripcion || cliente?.NombreFantasia || cliente?.Codigo
-        },
-        empresa: {
-          slug: req.empresaData.portal_slug,
-          nombre: datos?.RazonSocial || req.empresaData.nombre,
-          logoUrl: datos?.LogoURL || null
-        }
+        rol: req.portalVendedor ? 'vendedor' : 'cliente',
+        vendedor: req.portalVendedor || null,
+        cliente: payloadCliente(cliente),
+        empresa: payloadEmpresa(req.empresaData, datos)
       }
     });
   } catch (error) {
     console.error('Error me portal:', error);
     return res.status(500).json({ success: false, error: 'Error al cargar el perfil' });
+  }
+};
+
+exports.listarClientes = async (req, res) => {
+  try {
+    if (!req.portalVendedor) {
+      return res.status(403).json({ success: false, error: 'Solo el vendedor puede listar clientes' });
+    }
+
+    const search = String(req.query.search || req.query.q || '').trim();
+    const limit = Math.min(60, Math.max(1, parseInt(req.query.limit, 10) || 30));
+    const where = { Activo: 1 };
+    if (search) {
+      where[Op.or] = [
+        { Codigo: { [Op.like]: `%${search}%` } },
+        { Descripcion: { [Op.like]: `%${search}%` } },
+        { NombreFantasia: { [Op.like]: `%${search}%` } },
+        { Cuit: { [Op.like]: `%${search}%` } }
+      ];
+    }
+
+    const rows = await req.models.Cliente.findAll({
+      where,
+      attributes: ['Codigo', 'Descripcion', 'NombreFantasia', 'Cuit', 'CodigoVendedor'],
+      order: [['Descripcion', 'ASC']],
+      limit
+    });
+
+    return res.json({
+      success: true,
+      data: rows.map((c) => ({
+        codigo: c.Codigo,
+        nombre: c.Descripcion || c.NombreFantasia || c.Codigo,
+        fantasia: c.NombreFantasia || null,
+        cuit: c.Cuit || null,
+        codigoVendedor: c.CodigoVendedor || null
+      }))
+    });
+  } catch (error) {
+    console.error('Error listarClientes portal:', error);
+    return res.status(500).json({ success: false, error: 'Error al buscar clientes' });
+  }
+};
+
+exports.elegirCliente = async (req, res) => {
+  try {
+    if (!req.portalVendedor) {
+      return res.status(403).json({ success: false, error: 'Solo el vendedor puede elegir cliente' });
+    }
+
+    const codigo = String(req.body.clienteCodigo || req.body.codigo || '').trim();
+    if (!codigo) {
+      return res.status(400).json({ success: false, error: 'Indicá el cliente' });
+    }
+
+    const cliente = await req.models.Cliente.findByPk(codigo);
+    if (!cliente || Number(cliente.Activo) === 0) {
+      return res.status(404).json({ success: false, error: 'Cliente inactivo o inexistente' });
+    }
+
+    const datos = await req.models.DatosEmpresa.findOne();
+    return res.json({
+      success: true,
+      token: tokenVendedor(req.empresaData, req.portalVendedor.codigo, cliente.Codigo),
+      rol: 'vendedor',
+      vendedor: req.portalVendedor,
+      cliente: payloadCliente(cliente),
+      empresa: payloadEmpresa(req.empresaData, datos)
+    });
+  } catch (error) {
+    console.error('Error elegirCliente portal:', error);
+    return res.status(500).json({ success: false, error: 'Error al elegir el cliente' });
   }
 };
 
@@ -212,7 +374,11 @@ exports.catalogo = async (req, res) => {
 
 exports.getPedido = async (req, res) => {
   try {
-    const pedido = await portalPedidoService.getBorrador(req.models, req.portalCliente.codigo);
+    const pedido = await portalPedidoService.getBorrador(
+      req.models,
+      req.portalCliente.codigo,
+      ctxPedido(req)
+    );
     return res.json({ success: true, data: pedido });
   } catch (error) {
     console.error('Error getPedido portal:', error);
@@ -226,7 +392,8 @@ exports.putPedido = async (req, res) => {
     const pedido = await portalPedidoService.upsertBorrador(
       req.models,
       req.portalCliente.codigo,
-      items
+      items,
+      ctxPedido(req)
     );
     return res.json({ success: true, data: pedido });
   } catch (error) {
@@ -243,7 +410,8 @@ exports.enviarPedido = async (req, res) => {
       req.models,
       req.db,
       req.portalCliente.codigo,
-      sucursal
+      sucursal,
+      ctxPedido(req)
     );
     return res.json({ success: true, data: pedido });
   } catch (error) {

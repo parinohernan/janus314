@@ -45,6 +45,8 @@ function serializarPedidoBase(pedido) {
     enviadoAt: json.enviado_at,
     createdAt: json.created_at,
     updatedAt: json.updated_at,
+    origen: json.origen || 'cliente',
+    vendedorCodigo: json.vendedor_codigo || null,
     preventas,
     preventa: preventas[0] || null,
     items: (json.items || []).map((item) => ({
@@ -113,9 +115,29 @@ async function obtenerCliente(models, codigo) {
   return cliente;
 }
 
-async function obtenerOCrearBorrador(models, clienteCodigo, listaNumero) {
+function normalizarCtx(ctx) {
+  const origen = ctx?.origen === 'vendedor' ? 'vendedor' : 'cliente';
+  const vendedorCodigo = origen === 'vendedor' ? String(ctx?.vendedorCodigo || '').trim() : '';
+  return { origen, vendedorCodigo };
+}
+
+function whereBorrador(clienteCodigo, ctx) {
+  const { origen, vendedorCodigo } = normalizarCtx(ctx);
+  const where = {
+    cliente_codigo: clienteCodigo,
+    estado: 'borrador',
+    origen
+  };
+  if (origen === 'vendedor') {
+    where.vendedor_codigo = vendedorCodigo;
+  }
+  return where;
+}
+
+async function obtenerOCrearBorrador(models, clienteCodigo, listaNumero, ctx) {
+  const { origen, vendedorCodigo } = normalizarCtx(ctx);
   let pedido = await models.PortalPedido.findOne({
-    where: { cliente_codigo: clienteCodigo, estado: 'borrador' },
+    where: whereBorrador(clienteCodigo, ctx),
     include: [{ model: models.PortalPedidoItem, as: 'items' }]
   });
   if (!pedido) {
@@ -125,7 +147,9 @@ async function obtenerOCrearBorrador(models, clienteCodigo, listaNumero) {
       lista_numero: listaNumero,
       importe_bruto: 0,
       importe_neto: 0,
-      importe_total: 0
+      importe_total: 0,
+      origen,
+      vendedor_codigo: origen === 'vendedor' ? vendedorCodigo : null
     });
     pedido.items = [];
   }
@@ -184,10 +208,10 @@ async function registrarEventos(models, pedidoId, anteriores, siguientes, transa
   }
 }
 
-async function upsertBorrador(models, clienteCodigo, itemsInput) {
+async function upsertBorrador(models, clienteCodigo, itemsInput, ctx) {
   const cliente = await obtenerCliente(models, clienteCodigo);
   const listaNumero = listaNumeroDe(cliente);
-  const pedido = await obtenerOCrearBorrador(models, clienteCodigo, listaNumero);
+  const pedido = await obtenerOCrearBorrador(models, clienteCodigo, listaNumero, ctx);
   const anteriores = (pedido.items || []).map((i) => i.toJSON());
 
   const codigos = [...new Set((itemsInput || []).map((i) => String(i.codigoArticulo || i.codigo_articulo || '').trim()).filter(Boolean))];
@@ -254,9 +278,9 @@ async function getPedidoById(models, id) {
   return serializarPedido(pedido, models);
 }
 
-async function getBorrador(models, clienteCodigo) {
+async function getBorrador(models, clienteCodigo, ctx) {
   const cliente = await obtenerCliente(models, clienteCodigo);
-  const pedido = await obtenerOCrearBorrador(models, clienteCodigo, listaNumeroDe(cliente));
+  const pedido = await obtenerOCrearBorrador(models, clienteCodigo, listaNumeroDe(cliente), ctx);
   const full = await models.PortalPedido.findByPk(pedido.id, {
     include: [{ model: models.PortalPedidoItem, as: 'items' }]
   });
@@ -314,10 +338,11 @@ function totalesDeItems(items) {
   return { bruto: redondeado, neto: redondeado, total: redondeado };
 }
 
-async function enviarBorrador(models, sequelize, clienteCodigo, sucursalEmpresa) {
+async function enviarBorrador(models, sequelize, clienteCodigo, sucursalEmpresa, ctx) {
+  const { origen, vendedorCodigo } = normalizarCtx(ctx);
   const cliente = await obtenerCliente(models, clienteCodigo);
   const pedido = await models.PortalPedido.findOne({
-    where: { cliente_codigo: clienteCodigo, estado: 'borrador' },
+    where: whereBorrador(clienteCodigo, ctx),
     include: [{ model: models.PortalPedidoItem, as: 'items' }]
   });
   if (!pedido || !(pedido.items || []).length) {
@@ -328,7 +353,8 @@ async function enviarBorrador(models, sequelize, clienteCodigo, sucursalEmpresa)
 
   const sucursal = String(sucursalEmpresa || '0001').padStart(4, '0');
   const listaNumero = listaNumeroDe(cliente);
-  const vendedor = cliente.CodigoVendedor || '1';
+  const vendedor =
+    origen === 'vendedor' && vendedorCodigo ? vendedorCodigo : cliente.CodigoVendedor || '1';
   const ahora = new Date();
   ahora.setHours(ahora.getHours() - 3);
   const maxItems = await limiteCantItems(models);
@@ -351,8 +377,9 @@ async function enviarBorrador(models, sequelize, clienteCodigo, sucursalEmpresa)
         models
       );
       const documentoNumero = numeroInfo.toString().padStart(8, '0');
-      const observacion =
-        totalGrupos > 1 ? `Portal web ${i + 1}/${totalGrupos}` : 'Portal web';
+      const etiqueta =
+        origen === 'vendedor' ? `Portal vendedor ${vendedor}` : 'Portal web';
+      const observacion = totalGrupos > 1 ? `${etiqueta} ${i + 1}/${totalGrupos}` : etiqueta;
 
       await models.PreventaCabeza.create(
         {

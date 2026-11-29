@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
 	import { PortalClienteService } from '$lib/services/PortalClienteService';
-	import { ShoppingBag, LayoutGrid, LogOut, History } from 'lucide-svelte';
+	import { ShoppingBag, LayoutGrid, LogOut, History, Users } from 'lucide-svelte';
 
 	let { children } = $props();
 
@@ -13,7 +13,11 @@
 	const enCatalogo = $derived(path.includes('/catalogo'));
 	const enPedido = $derived(path.includes('/pedido'));
 	const enHistorial = $derived(path.includes('/historial'));
+	const enElegirCliente = $derived(path.includes('/elegir-cliente'));
 	const logueado = $derived(!!$portalAuth && $portalAuth.slug === slug);
+	const esVendedor = $derived($portalAuth?.rol === 'vendedor');
+	const clienteElegido = $derived(!!$portalAuth?.cliente?.codigo);
+	const puedePedir = $derived(logueado && (!esVendedor || clienteElegido));
 
 	let razonSocial = $state('');
 	let logoUrl = $state<string | null>(null);
@@ -40,6 +44,13 @@
 		cargarEmpresa(slug);
 	});
 
+	$effect(() => {
+		if (!logueado || esLogin) return;
+		if (esVendedor && !clienteElegido && !enElegirCliente) {
+			goto(`/${slug}/elegir-cliente`);
+		}
+	});
+
 	function salir() {
 		portalAuth.logout();
 		goto(`/${slug}`);
@@ -64,7 +75,16 @@
 			{/if}
 			<div class="min-w-0 flex-1">
 				<p class="truncate text-base font-semibold leading-tight">{nombreVisible || 'Portal de pedidos'}</p>
-				{#if logueado}
+				{#if logueado && esVendedor}
+					<p class="truncate text-xs text-teal-300/80">
+						Vendedor {$portalAuth?.vendedor?.nombre || $portalAuth?.vendedor?.codigo}
+					</p>
+					{#if clienteElegido}
+						<p class="truncate text-xs text-white/60">Cliente: {$portalAuth?.cliente?.nombre}</p>
+					{:else}
+						<p class="truncate text-xs text-white/60">Elegí un cliente</p>
+					{/if}
+				{:else if logueado}
 					<p class="truncate text-xs text-white/60">Hola, {$portalAuth?.cliente?.nombre}</p>
 				{:else}
 					<p class="truncate text-xs text-teal-300/80">Portal de pedidos</p>
@@ -72,6 +92,16 @@
 			</div>
 			{#if logueado && !esLogin}
 				<div class="flex shrink-0 items-center gap-1">
+					{#if esVendedor}
+						<a
+							href="/{slug}/elegir-cliente"
+							class="rounded-full p-2 {enElegirCliente ? 'text-teal-300 bg-white/10' : 'text-white/70 hover:bg-white/10'}"
+							aria-label="Cambiar cliente"
+							title="Cambiar cliente"
+						>
+							<Users size={20} />
+						</a>
+					{/if}
 					<a
 						href="/{slug}/historial"
 						class="rounded-full p-2 {enHistorial ? 'text-teal-300 bg-white/10' : 'text-white/70 hover:bg-white/10'}"
@@ -93,11 +123,11 @@
 		</div>
 	</header>
 
-	<div class="mx-auto max-w-lg {logueado && !esLogin ? 'pb-24' : ''}">
+	<div class="mx-auto max-w-lg {puedePedir && !esLogin ? 'pb-24' : ''}">
 		{@render children()}
 	</div>
 
-	{#if logueado && !esLogin}
+	{#if puedePedir && !esLogin && !enElegirCliente}
 		<nav
 			class="fixed bottom-0 left-0 right-0 z-30 border-t border-white/10 bg-slate-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
 		>

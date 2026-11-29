@@ -1,5 +1,16 @@
 const { DataTypes } = require('sequelize');
 
+async function addColumnIfMissing(sequelize, sql) {
+  try {
+    await sequelize.query(sql);
+  } catch (error) {
+    const msg = String(error?.message || error);
+    if (!/duplicate column|ER_DUP_FIELDNAME/i.test(msg)) {
+      throw error;
+    }
+  }
+}
+
 async function ensurePortalSchema(sequelize) {
   if (!sequelize || sequelize.__portalSchemaOk) return;
   if (!sequelize.__portalSchemaPromise) {
@@ -58,16 +69,15 @@ async function ensurePortalSchema(sequelize) {
             ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8
       `);
-      try {
-        await sequelize.query(
-          'ALTER TABLE portal_pedidos ADD COLUMN documentos TEXT NULL'
-        );
-      } catch (error) {
-        const msg = String(error?.message || error);
-        if (!/duplicate column|ER_DUP_FIELDNAME/i.test(msg)) {
-          throw error;
-        }
-      }
+      await addColumnIfMissing(sequelize, 'ALTER TABLE portal_pedidos ADD COLUMN documentos TEXT NULL');
+      await addColumnIfMissing(
+        sequelize,
+        "ALTER TABLE portal_pedidos ADD COLUMN origen VARCHAR(16) NOT NULL DEFAULT 'cliente'"
+      );
+      await addColumnIfMissing(
+        sequelize,
+        'ALTER TABLE portal_pedidos ADD COLUMN vendedor_codigo VARCHAR(20) NULL'
+      );
       sequelize.__portalSchemaOk = true;
     })().catch((error) => {
       sequelize.__portalSchemaPromise = null;
@@ -100,7 +110,9 @@ function definePortalModels(sequelize) {
       documento_tipo: { type: DataTypes.CHAR(3), allowNull: true },
       documento_sucursal: { type: DataTypes.STRING(4), allowNull: true },
       documento_numero: { type: DataTypes.STRING(8), allowNull: true },
-      documentos: { type: DataTypes.TEXT, allowNull: true }
+      documentos: { type: DataTypes.TEXT, allowNull: true },
+      origen: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'cliente' },
+      vendedor_codigo: { type: DataTypes.STRING(20), allowNull: true }
     },
     {
       tableName: 'portal_pedidos',

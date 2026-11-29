@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { QueryTypes } = require('sequelize');
 const Empresa = require('../models/Empresa');
 const AccesoCliente = require('../models/accesoCliente.model');
 const DBManager = require('../utils/DBManager');
@@ -11,6 +12,107 @@ function modelosDe(sequelize) {
   if (sequelize.__janusModels) return sequelize.__janusModels;
   sequelize.__janusModels = initializeModels(sequelize);
   return sequelize.__janusModels;
+}
+
+function campo(row, ...keys) {
+  if (!row) return undefined;
+  for (const key of keys) {
+    if (row[key] != null) return row[key];
+  }
+  return undefined;
+}
+
+async function abrirEmpresa(decoded, res) {
+  const empresaData = await Empresa.findByPk(decoded.empresaId);
+  if (!empresaData || empresaData.estado !== 'activo') {
+    res.status(401).json({ success: false, error: 'Empresa no disponible' });
+    return null;
+  }
+
+  if (decoded.slug && empresaData.portal_slug && decoded.slug !== empresaData.portal_slug) {
+    res.status(401).json({ success: false, error: 'El acceso no corresponde a esta empresa' });
+    return null;
+  }
+
+  if (backupMaintenance.isRestoring(empresaData.id)) {
+    res.status(503).json({
+      success: false,
+      error: 'La empresa está en mantenimiento. Probá de nuevo en unos minutos.'
+    });
+    return null;
+  }
+
+  const empresaDB = await DBManager.getConnectionWithConfig(empresaData);
+  const models = modelosDe(empresaDB);
+  await attachPortalModels(empresaDB, models);
+  return { empresaData, empresaDB, models };
+}
+
+async function authCliente(decoded, req, res, next) {
+  if (!decoded.empresaId || !decoded.clienteCodigo) {
+    return res.status(403).json({ success: false, error: 'Token de cliente inválido' });
+  }
+
+  const ctx = await abrirEmpresa(decoded, res);
+  if (!ctx) return undefined;
+
+  const acceso = await AccesoCliente.findOne({
+    where: {
+      empresa_id: ctx.empresaData.id,
+      cliente: decoded.clienteCodigo,
+      isActivo: true
+    }
+  });
+  if (!acceso) {
+    return res.status(401).json({ success: false, error: 'Acceso deshabilitado' });
+  }
+
+  req.db = ctx.empresaDB;
+  req.dbConnection = ctx.empresaDB;
+  req.models = ctx.models;
+  req.empresaData = ctx.empresaData;
+  req.portalCliente = {
+    codigo: decoded.clienteCodigo,
+    slug: ctx.empresaData.portal_slug
+  };
+  req.portalVendedor = null;
+  return next();
+}
+
+async function authVendedor(decoded, req, res, next) {
+  if (!decoded.empresaId || !decoded.vendedorCodigo) {
+    return res.status(403).json({ success: false, error: 'Token de vendedor inválido' });
+  }
+
+  const ctx = await abrirEmpresa(decoded, res);
+  if (!ctx) return undefined;
+
+  const [row] = await ctx.empresaDB.query(
+    'SELECT * FROM t_vendedores WHERE codigo = ? LIMIT 1',
+    {
+      replacements: [decoded.vendedorCodigo],
+      type: QueryTypes.SELECT
+    }
+  );
+  const codigo = campo(row, 'Codigo', 'codigo');
+  const activo = Number(campo(row, 'Activo', 'activo'));
+  if (!codigo || activo !== 1) {
+    return res.status(401).json({ success: false, error: 'Vendedor inactivo o inexistente' });
+  }
+
+  req.db = ctx.empresaDB;
+  req.dbConnection = ctx.empresaDB;
+  req.models = ctx.models;
+  req.empresaData = ctx.empresaData;
+  req.portalVendedor = {
+    codigo,
+    nombre: campo(row, 'Descripcion', 'descripcion') || codigo
+  };
+  req.portalCliente = {
+    codigo: decoded.clienteCodigo || null,
+    slug: ctx.empresaData.portal_slug
+  };
+  return next();
 }
 
 async function portalClienteAuth(req, res, next) {
@@ -26,51 +128,13 @@ async function portalClienteAuth(req, res, next) {
     }
 
     const decoded = jwt.verify(parts[1], process.env.JWT_SECRET);
-    if (decoded.tipo !== 'cliente' || !decoded.empresaId || !decoded.clienteCodigo) {
-      return res.status(403).json({ success: false, error: 'Token de cliente inválido' });
+    if (decoded.tipo === 'vendedor_portal') {
+      return authVendedor(decoded, req, res, next);
     }
-
-    const empresaData = await Empresa.findByPk(decoded.empresaId);
-    if (!empresaData || empresaData.estado !== 'activo') {
-      return res.status(401).json({ success: false, error: 'Empresa no disponible' });
+    if (decoded.tipo !== 'cliente') {
+      return res.status(403).json({ success: false, error: 'Token de portal inválido' });
     }
-
-    if (decoded.slug && empresaData.portal_slug && decoded.slug !== empresaData.portal_slug) {
-      return res.status(401).json({ success: false, error: 'El acceso no corresponde a esta empresa' });
-    }
-
-    const acceso = await AccesoCliente.findOne({
-      where: {
-        empresa_id: empresaData.id,
-        cliente: decoded.clienteCodigo,
-        isActivo: true
-      }
-    });
-    if (!acceso) {
-      return res.status(401).json({ success: false, error: 'Acceso deshabilitado' });
-    }
-
-    if (backupMaintenance.isRestoring(empresaData.id)) {
-      return res.status(503).json({
-        success: false,
-        error: 'La empresa está en mantenimiento. Probá de nuevo en unos minutos.'
-      });
-    }
-
-    const empresaDB = await DBManager.getConnectionWithConfig(empresaData);
-    const models = modelosDe(empresaDB);
-    await attachPortalModels(empresaDB, models);
-
-    req.db = empresaDB;
-    req.dbConnection = empresaDB;
-    req.models = models;
-    req.empresaData = empresaData;
-    req.portalCliente = {
-      codigo: decoded.clienteCodigo,
-      slug: empresaData.portal_slug
-    };
-
-    return next();
+    return authCliente(decoded, req, res, next);
   } catch (error) {
     if (error.name === 'JsonWebTokenError') {
       return res.status(401).json({ success: false, error: 'Token inválido' });
@@ -83,4 +147,12 @@ async function portalClienteAuth(req, res, next) {
   }
 }
 
+function requireClientePortal(req, res, next) {
+  if (!req.portalCliente?.codigo) {
+    return res.status(400).json({ success: false, error: 'Elegí un cliente para continuar' });
+  }
+  return next();
+}
+
 module.exports = portalClienteAuth;
+module.exports.requireClientePortal = requireClientePortal;

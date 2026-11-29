@@ -70,6 +70,7 @@
 				<thead class="bg-gray-50 text-left text-gray-600">
 					<tr>
 						<th class="px-4 py-3">Cliente</th>
+						<th class="px-4 py-3">Origen</th>
 						<th class="px-4 py-3">Estado</th>
 						<th class="px-4 py-3">Ítems</th>
 						<th class="px-4 py-3">Total</th>
@@ -83,6 +84,13 @@
 							<td class="px-4 py-3">
 								<div class="font-medium">{p.clienteNombre}</div>
 								<div class="text-xs text-gray-500">{p.clienteCodigo}</div>
+							</td>
+							<td class="px-4 py-3 text-xs text-gray-600">
+								{#if p.origen === 'vendedor'}
+									Vendedor {p.vendedorCodigo || ''}
+								{:else}
+									Cliente
+								{/if}
 							</td>
 							<td class="px-4 py-3">
 								{#if p.estado === 'borrador'}

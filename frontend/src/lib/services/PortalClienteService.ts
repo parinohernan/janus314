@@ -14,6 +14,17 @@ async function parseJson(res: Response) {
 	return data;
 }
 
+function sessionFromLogin(data: any): PortalSession {
+	return {
+		token: data.token,
+		slug: data.empresa.slug,
+		rol: data.rol === 'vendedor' ? 'vendedor' : 'cliente',
+		cliente: data.cliente || null,
+		vendedor: data.vendedor || null,
+		empresa: data.empresa
+	};
+}
+
 export class PortalClienteService {
 	static async infoEmpresa(slug: string) {
 		const res = await fetch(apiUrl(`/portal/empresa/${slug}`));
@@ -28,12 +39,19 @@ export class PortalClienteService {
 			body: JSON.stringify({ slug, clienteCodigo, password })
 		});
 		const data = await parseJson(res);
-		const session: PortalSession = {
-			token: data.token,
-			slug: data.empresa.slug,
-			cliente: data.cliente,
-			empresa: data.empresa
-		};
+		const session = sessionFromLogin(data);
+		portalAuth.setSession(session);
+		return session;
+	}
+
+	static async loginVendedor(slug: string, vendedorCodigo: string, password: string): Promise<PortalSession> {
+		const res = await fetch(apiUrl('/portal/auth/login-vendedor'), {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+			body: JSON.stringify({ slug, vendedorCodigo, password })
+		});
+		const data = await parseJson(res);
+		const session = sessionFromLogin(data);
 		portalAuth.setSession(session);
 		return session;
 	}
@@ -70,6 +88,22 @@ export class PortalClienteService {
 		if (params.page) query.page = params.page;
 		if (params.limit) query.limit = params.limit;
 		return this.authed('/portal/catalogo', { params: query });
+	}
+
+	static buscarClientes(search: string) {
+		const query: Record<string, string | number> = { limit: 40 };
+		if (search) query.search = search;
+		return this.authed('/portal/clientes', { params: query });
+	}
+
+	static async elegirCliente(clienteCodigo: string): Promise<PortalSession> {
+		const data = await this.authed('/portal/sesion/cliente', {
+			method: 'POST',
+			body: JSON.stringify({ clienteCodigo })
+		});
+		const session = sessionFromLogin(data);
+		portalAuth.setSession(session);
+		return session;
 	}
 
 	static getPedido() {
