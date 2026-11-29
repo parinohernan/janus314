@@ -84,7 +84,8 @@ export function getLabelFromUrl(url: string): string {
     '/desarrollador/base-de-datos': 'Base de datos - optimizar',
     '/desarrollador/resetear': 'Base de datos - resetear',
     '/desarrollador/clientes': 'Clientes - importar',
-    '/desarrollador/productos': 'Productos - importar'
+    '/desarrollador/productos': 'Productos - importar',
+    '/ventas/portal-pedidos': 'Pedidos portal'
   };
   if (etiquetasExactas[url]) return etiquetasExactas[url];
 
@@ -114,6 +115,7 @@ export function getLabelFromUrl(url: string): string {
     'recibos': 'Recibos',
     'pos': 'Punto de venta',
     'preventas': 'Preventas',
+    'portal-pedidos': 'Pedidos portal',
     'pedidos': 'Pedidos',
     'sincronizacion': 'Sincronización',
     'caja': 'Caja',

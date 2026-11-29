@@ -25,6 +25,7 @@
     field: string;
     order: 'ASC' | 'DESC';
     localidad: string;
+    activo: number;
   }
   
   // Estado de filtros y paginación con tipos
@@ -32,7 +33,8 @@
     search: '',
     field: 'Descripcion',
     order: 'ASC',
-    localidad: ''
+    localidad: '',
+    activo: 1
   };
   
   let localidadesOptions: string[] = [];
@@ -61,7 +63,8 @@
         search: filters.search,
         field: filters.field,
         order: filters.order,
-        localidad: filters.localidad || undefined
+        localidad: filters.localidad || undefined,
+        activo: filters.activo
       });
       
       // Actualizar lista de clientes y paginación
@@ -96,7 +99,8 @@
         search: filters.search,
         field: filters.field,
         order: filters.order,
-        localidad: filters.localidad || undefined
+        localidad: filters.localidad || undefined,
+        activo: filters.activo
       });
       const items = data.items || [];
       if (items.length === 0) {
@@ -115,7 +119,8 @@
       y += 8;
       doc.setFontSize(9);
       doc.setTextColor(100, 100, 100);
-      doc.text(`Generado: ${new Date().toLocaleString('es-AR')}${filters.localidad ? ` · Localidad: ${filters.localidad}` : ''}`, margin, y);
+      const estadoPdf = filters.activo === 1 ? 'Activos' : filters.activo === 0 ? 'Inactivos' : 'Todos';
+      doc.text(`Generado: ${new Date().toLocaleString('es-AR')}${filters.localidad ? ` · Localidad: ${filters.localidad}` : ''} · Estado: ${estadoPdf}`, margin, y);
       y += 8;
       doc.setTextColor(0, 0, 0);
       doc.setFontSize(fontSize);
@@ -182,9 +187,14 @@
         };
       }
       if (savedState?.filters) {
+        const activoGuardado = savedState.filters.activo;
         filters = {
           ...filters,
-          ...savedState.filters
+          ...savedState.filters,
+          activo:
+            activoGuardado === undefined || activoGuardado === null || activoGuardado === ''
+              ? 1
+              : parseInt(String(activoGuardado), 10)
         };
       }
     }
@@ -269,6 +279,14 @@
   const handleLocalidadChange = (event: Event): void => {
     const target = event.target as HTMLSelectElement;
     filters.localidad = target.value ?? '';
+    pagination.currentPage = 1;
+    loadClientes();
+    updateState();
+  };
+
+  const handleActivoChange = (event: Event): void => {
+    const target = event.target as HTMLSelectElement;
+    filters.activo = parseInt(target.value, 10);
     pagination.currentPage = 1;
     loadClientes();
     updateState();
@@ -369,6 +387,20 @@
           {#each localidadesOptions as loc}
             <option value={loc}>{loc}</option>
           {/each}
+        </select>
+      </div>
+
+      <div class="md:w-48">
+        <label for="activo" class="block text-sm font-medium text-gray-700 mb-1">Estado</label>
+        <select
+          id="activo"
+          value={String(filters.activo)}
+          on:change={handleActivoChange}
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="1">Activos</option>
+          <option value="0">Inactivos</option>
+          <option value="-1">Todos</option>
         </select>
       </div>
       

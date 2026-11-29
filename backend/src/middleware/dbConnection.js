@@ -38,6 +38,13 @@ const getEmpresaConnection = async (req, res, next) => {
     // Verificar y decodificar el token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    if (decoded.tipo === 'cliente') {
+      return res.status(403).json({
+        success: false,
+        error: 'Token de portal no válido para el ERP'
+      });
+    }
+
     // Buscar la empresa
     const empresaData = await Empresa.findByPk(decoded.empresaId);
     if (!empresaData) {
@@ -156,6 +163,13 @@ async function requireAuthEmpresaOnly(req, res, next) {
 
     const token = parts[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    if (decoded.tipo === 'cliente') {
+      return res.status(403).json({
+        success: false,
+        error: 'Token de portal no válido para el ERP'
+      });
+    }
 
     const empresaData = await Empresa.findByPk(decoded.empresaId);
     if (!empresaData) {

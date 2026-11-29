@@ -16,10 +16,12 @@
 	import { goto } from '$app/navigation';
 	import { browser } from '$app/environment';
 	import { JANUS314_VERSION } from '$lib/constants/app';
+	import { esRutaPortalPath } from '$lib/portal/reservedSlugs';
 	
 	// Página móvil de subida (Compras): sin layout ERP; sigue exigiendo login como el resto
 	let esSubirImagenMovil = $derived($page.url.pathname === '/compras/subir-imagen');
 	let esRutaAdmin = $derived($page.url.pathname.startsWith('/admin'));
+	let esRutaPortal = $derived(esRutaPortalPath($page.url.pathname));
 
 	let esPosSupermercado = $derived($page.url.pathname.startsWith('/ventas/pos'));
 
@@ -28,7 +30,8 @@
 		!$page.url.pathname.includes('/ventas/bot/') &&
 			!esSubirImagenMovil &&
 			!esRutaAdmin &&
-			!esPosSupermercado
+			!esPosSupermercado &&
+			!esRutaPortal
 	);
 
 	// Margen fijo del rail (16); el panel expandido del sidebar flota encima sin empujar el layout
@@ -41,7 +44,7 @@
 	let esMiniWebTelegram = $derived($page.url.pathname.includes('/ventas/bot/'));
 
 	function redirigirContadorSiHaceFalta() {
-		if (!browser || esMiniWebTelegram || esRutaAdmin) return;
+		if (!browser || esMiniWebTelegram || esRutaAdmin || esRutaPortal) return;
 		if (!esContador($auth.user)) return;
 		const path = $page.url.pathname;
 		if (path === '/login') return;
@@ -51,7 +54,7 @@
 	}
 
 	function redirigirCajeroSiHaceFalta() {
-		if (!browser || esMiniWebTelegram || esRutaAdmin) return;
+		if (!browser || esMiniWebTelegram || esRutaAdmin || esRutaPortal) return;
 		if (!esCajero($auth.user)) return;
 		const path = $page.url.pathname;
 		if (path === '/login' || path.startsWith('/ventas/pos')) return;
@@ -60,7 +63,7 @@
 	
 	onMount(async () => {
 		// Solo verificar autenticación si no estamos en una ruta del bot ni del admin Janus
-		if (!esMiniWebTelegram && !esRutaAdmin) {
+		if (!esMiniWebTelegram && !esRutaAdmin && !esRutaPortal) {
 			const isAuthenticated = await auth.verifySession();
 			if (!isAuthenticated && $page.url.pathname !== '/login') {
 				goto('/login');
@@ -79,7 +82,7 @@
 	
 	// Effect para manejar cambios en la autenticación
 	$effect(() => {
-		if (browser && !isLoading && !esMiniWebTelegram && !esRutaAdmin) {
+		if (browser && !isLoading && !esMiniWebTelegram && !esRutaAdmin && !esRutaPortal) {
 			const token = localStorage.getItem('authToken');
 			if (!$auth.isAuthenticated && token && $page.url.pathname !== '/login') {
 				// Si hay token pero no está autenticado, verificar la sesión
@@ -101,7 +104,8 @@
       to.url.pathname !== '/login' &&
       !to.url.pathname.startsWith('/ventas/informes') &&
       !to.url.pathname.startsWith('/admin') &&
-      !to.url.pathname.includes('/ventas/bot/')
+      !to.url.pathname.includes('/ventas/bot/') &&
+      !esRutaPortalPath(to.url.pathname)
     ) {
       cancel();
       goto(RUTA_INICIO_CONTADOR);
@@ -113,7 +117,8 @@
       to.url.pathname !== '/login' &&
       !to.url.pathname.startsWith('/ventas/pos') &&
       !to.url.pathname.startsWith('/admin') &&
-      !to.url.pathname.includes('/ventas/bot/')
+      !to.url.pathname.includes('/ventas/bot/') &&
+      !esRutaPortalPath(to.url.pathname)
     ) {
       cancel();
       goto(RUTA_INICIO_CAJERO);
@@ -152,6 +157,7 @@
 				to.url.pathname !== '/compras/subir-imagen' &&
 				to.url.pathname !== '/login' &&
 				!to.url.pathname.startsWith('/admin') &&
+				!esRutaPortalPath(to.url.pathname) &&
 				to.url.pathname !== '/'
 			) {
 				const label = getLabelFromUrl(to.url.pathname);

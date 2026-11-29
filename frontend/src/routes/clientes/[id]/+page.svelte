@@ -10,6 +10,7 @@
   import { ProvinciaService, type Provincia } from '$lib/services/ProvinciaService';
   import { LocalidadService, type Localidad } from '$lib/services/LocalidadService';
   import { VendedorService, type VendedorOption } from '$lib/services/VendedorService';
+  import { PortalAdminService } from '$lib/services/PortalAdminService';
   
   let isEditing = $page.params.id !== 'nuevo';
   
@@ -73,6 +74,10 @@
   let errorDetalle: string | null = null;
   let successMessage: string | null = null;
   let formErrors: Record<string, string> = {};
+  let portalAcceso: { isActivo: boolean; ultimoIngreso: string | null } | null = null;
+  let portalPin: string | null = null;
+  let portalLoading = false;
+  let portalMsg: string | null = null;
 
   const sincronizarLocalidadDesdeCodigoPostal = (): void => {
     if (!cliente.CodigoPostal) return;
@@ -140,6 +145,15 @@
       } catch (err) {
         console.error('Error cargando vendedores:', err);
         // No bloquear la carga del formulario por este error
+      }
+
+      if (isEditing && cliente.Codigo) {
+        try {
+          const acc = await PortalAdminService.getAcceso(cliente.Codigo);
+          portalAcceso = acc ? { isActivo: acc.isActivo, ultimoIngreso: acc.ultimoIngreso } : null;
+        } catch {
+          portalAcceso = null;
+        }
       }
       
     } catch (err: unknown) {
@@ -667,6 +681,95 @@
           </div>
         </div>
         
+        {#if isEditing}
+          <div class="rounded-lg border border-teal-200 bg-teal-50 p-4">
+            <h2 class="mb-2 text-lg font-medium text-gray-800">Acceso al portal web</h2>
+            {#if portalAcceso}
+              <p class="text-sm text-gray-700">
+                Estado: <strong>{portalAcceso.isActivo ? 'activo' : 'desactivado'}</strong>
+                {#if portalAcceso.ultimoIngreso}
+                  · último ingreso {new Date(portalAcceso.ultimoIngreso).toLocaleString('es-AR')}
+                {/if}
+              </p>
+            {:else}
+              <p class="text-sm text-gray-600">Este cliente todavía no tiene acceso al portal.</p>
+            {/if}
+            {#if portalPin}
+              <p class="mt-2 rounded bg-white px-3 py-2 font-mono text-2xl tracking-[0.3em] text-center">{portalPin}</p>
+              <p class="mt-1 text-xs text-gray-500">Copiá el PIN y dáselo al cliente. No se vuelve a mostrar igual de claro si no lo pedís de nuevo.</p>
+            {/if}
+            {#if portalMsg}
+              <p class="mt-2 text-sm text-teal-800">{portalMsg}</p>
+            {/if}
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                class="rounded-md bg-teal-600 px-3 py-2 text-sm text-white disabled:opacity-50"
+                disabled={portalLoading}
+                on:click={async () => {
+                  portalLoading = true;
+                  portalMsg = null;
+                  try {
+                    const data = await PortalAdminService.habilitar(cliente.Codigo);
+                    portalAcceso = { isActivo: true, ultimoIngreso: portalAcceso?.ultimoIngreso || null };
+                    portalPin = data.pin;
+                    portalMsg = 'Acceso habilitado';
+                  } catch (err) {
+                    portalMsg = err instanceof Error ? err.message : 'Error';
+                  } finally {
+                    portalLoading = false;
+                  }
+                }}
+              >
+                {portalAcceso ? 'Regenerar / mostrar PIN' : 'Habilitar acceso'}
+              </button>
+              {#if portalAcceso}
+                <button
+                  type="button"
+                  class="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm disabled:opacity-50"
+                  disabled={portalLoading}
+                  on:click={async () => {
+                    portalLoading = true;
+                    portalMsg = null;
+                    try {
+                      const data = await PortalAdminService.mostrarPin(cliente.Codigo);
+                      portalPin = data.pin;
+                    } catch (err) {
+                      portalMsg = err instanceof Error ? err.message : 'Error';
+                    } finally {
+                      portalLoading = false;
+                    }
+                  }}
+                >
+                  Ver PIN
+                </button>
+                {#if portalAcceso.isActivo}
+                  <button
+                    type="button"
+                    class="rounded-md border border-red-300 bg-white px-3 py-2 text-sm text-red-700 disabled:opacity-50"
+                    disabled={portalLoading}
+                    on:click={async () => {
+                      portalLoading = true;
+                      portalMsg = null;
+                      try {
+                        await PortalAdminService.desactivar(cliente.Codigo);
+                        portalAcceso = { ...portalAcceso, isActivo: false };
+                        portalMsg = 'Acceso desactivado';
+                      } catch (err) {
+                        portalMsg = err instanceof Error ? err.message : 'Error';
+                      } finally {
+                        portalLoading = false;
+                      }
+                    }}
+                  >
+                    Desactivar
+                  </button>
+                {/if}
+              {/if}
+            </div>
+          </div>
+        {/if}
+
         <div class="flex justify-between pt-6">
           <Button
             variant="secondary"

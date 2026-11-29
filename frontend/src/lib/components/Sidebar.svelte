@@ -243,6 +243,7 @@
       icon: 'ventas',
       items: [
         { label: 'Preventas', url: '/ventas/preventas', icon: 'preventas' },
+        { label: 'Pedidos portal', url: '/ventas/portal-pedidos', icon: 'presupuestos' },
         { label: 'Facturas', url: '/ventas/facturas', icon: 'facturas' },
         { label: 'Notas de Crédito', url: '/ventas/notascredito', icon: 'notascredito' },
         { label: 'Notas de Débito', url: '/ventas/notasdebito', icon: 'notasdebito' },

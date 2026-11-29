@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { EmpresaService, type DatosEmpresa } from '$lib/services/EmpresaService';
+  import { PortalAdminService } from '$lib/services/PortalAdminService';
   import { PUBLIC_API_URL } from '$env/static/public';
   import { fade } from 'svelte/transition';
 
@@ -22,11 +23,20 @@
   let saving = false;
   let error: string | null = null;
   let successMessage: string | null = null;
+  let portalSlug = '';
+  let portalSaving = false;
+  let portalError: string | null = null;
+  let portalOk: string | null = null;
 
   onMount(async () => {
     try {
       datosEmpresa = await EmpresaService.obtenerDatos();
-      console.log(datosEmpresa);
+      try {
+        const cfg = await PortalAdminService.getConfig();
+        portalSlug = cfg.slug || '';
+      } catch {
+        portalSlug = '';
+      }
       loading = false;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Error al cargar los datos';
@@ -285,6 +295,58 @@
           </button>
         </div>
       </form>
+
+      <div class="mt-10 border-t border-gray-200 pt-8">
+        <h2 class="text-xl font-bold text-gray-800 mb-2">Portal de clientes</h2>
+        <p class="text-sm text-gray-600 mb-4">
+          Los clientes entran en <span class="font-mono">/tu-slug</span> con su código y un PIN de 8 dígitos.
+        </p>
+        {#if portalError}
+          <div class="mb-3 rounded bg-red-100 px-3 py-2 text-sm text-red-700">{portalError}</div>
+        {/if}
+        {#if portalOk}
+          <div class="mb-3 rounded bg-green-100 px-3 py-2 text-sm text-green-700">{portalOk}</div>
+        {/if}
+        <div class="flex flex-col sm:flex-row gap-3">
+          <input
+            class="flex-1 px-3 py-2 border border-gray-300 rounded-md font-mono"
+            placeholder="empresa1"
+            bind:value={portalSlug}
+            maxlength="40"
+          />
+          <button
+            type="button"
+            class="px-4 py-2 bg-teal-600 text-white rounded-md hover:bg-teal-700 disabled:opacity-50"
+            disabled={portalSaving}
+            on:click={async () => {
+              portalSaving = true;
+              portalError = null;
+              portalOk = null;
+              try {
+                const data = await PortalAdminService.putSlug(portalSlug.trim().toLowerCase());
+                portalSlug = data.slug || '';
+                portalOk = data.urlPath
+                  ? `Listo. URL: ${window.location.origin}${data.urlPath}`
+                  : 'Slug quitado';
+              } catch (err) {
+                portalError = err instanceof Error ? err.message : 'No se pudo guardar';
+              } finally {
+                portalSaving = false;
+              }
+            }}
+          >
+            {portalSaving ? 'Guardando…' : 'Guardar slug'}
+          </button>
+        </div>
+        {#if portalSlug}
+          <p class="mt-3 text-sm text-gray-500">
+            Enlace:
+            <a class="text-teal-700 underline" href="/{portalSlug}" target="_blank" rel="noreferrer">
+              {typeof window !== 'undefined' ? window.location.origin : ''}/{portalSlug}
+            </a>
+          </p>
+        {/if}
+      </div>
     {/if}
   </div>
 </div>

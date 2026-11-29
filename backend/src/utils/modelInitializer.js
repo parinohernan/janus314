@@ -476,6 +476,18 @@ const initializeModels = (sequelize) => {
     Descripcion: {
       type: DataTypes.STRING(50),
       allowNull: true,
+    },
+    Porcentaje1: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    Porcentaje2: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    Documento: {
+      type: DataTypes.CHAR(1),
+      allowNull: true,
     }
   }, {
     tableName: 't_categoriasiva',

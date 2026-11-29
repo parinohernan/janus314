@@ -59,6 +59,11 @@ const initEmpresa = () => {
       type: DataTypes.ENUM('activo', 'inactivo'),
       defaultValue: 'activo',
       allowNull: false
+    },
+    portal_slug: {
+      type: DataTypes.STRING(40),
+      allowNull: true,
+      unique: true
     }
   }, {
     sequelize: masterDB.getConnection(),

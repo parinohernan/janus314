@@ -57,6 +57,8 @@ const desarrolladorRoutes = require('./routes/desarrollador.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
 const wikiRoutes = require('./routes/wiki.routes');
 const posRoutes = require('./routes/pos.routes');
+const portalRoutes = require('./routes/portal.routes');
+const portalAdminRoutes = require('./routes/portalAdmin.routes');
 
 // Crear app Express
 const app = express();
@@ -183,6 +185,9 @@ app.use("/api/pedidos", getEmpresaConnection, pedidoRoutes);
 
 // Rutas de preventas
 app.use("/api/preventas", getEmpresaConnection, preventaRoutes);
+
+app.use('/api/portal', portalRoutes);
+app.use('/api/portal-admin', getEmpresaConnection, portalAdminRoutes);
 
 // Rutas de sincronización (MOVIDA ANTES DE /api)
 app.use('/api/sincronizacion', getEmpresaConnection, sincronizacionRoutes);

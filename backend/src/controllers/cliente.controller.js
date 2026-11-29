@@ -25,6 +25,7 @@ const getAllClientes = async (req, res) => {
       field = "Descripcion",
       order = "ASC",
       Activo,
+      activo,
       localidad,
     } = req.query;
 
@@ -49,9 +50,14 @@ const getAllClientes = async (req, res) => {
       whereClause.Localidad = { [Op.like]: `%${String(localidad).trim()}%` };
     }
 
-    // Agregar filtro de Activo si se proporciona
-    if (Activo !== undefined) {
-      whereClause.Activo = Activo;
+    // Activos por defecto. 0 = inactivos, -1 = todos.
+    const activoParam = activo !== undefined ? activo : Activo;
+    const activoFiltro =
+      activoParam === undefined || activoParam === ""
+        ? 1
+        : parseInt(String(activoParam), 10);
+    if (!Number.isNaN(activoFiltro) && activoFiltro !== -1) {
+      whereClause.Activo = activoFiltro === 1 ? 1 : 0;
     }
 
     // Validar campo de ordenamiento para evitar inyección SQL

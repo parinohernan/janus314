@@ -9,6 +9,7 @@ interface PaginationParams {
 	field: string;
 	order: 'ASC' | 'DESC';
 	localidad?: string;
+	activo?: number;
 }
 
 interface PaginatedResponse<T> {
@@ -63,6 +64,9 @@ export class ClienteService {
 			});
 			if (params.localidad) {
 				searchParams.set('localidad', params.localidad);
+			}
+			if (params.activo !== undefined) {
+				searchParams.set('activo', params.activo.toString());
 			}
 
 			const response = await fetchWithAuth(`/clientes?${searchParams}`);
