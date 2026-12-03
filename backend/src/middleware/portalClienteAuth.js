@@ -5,6 +5,7 @@ const AccesoCliente = require('../models/accesoCliente.model');
 const DBManager = require('../utils/DBManager');
 const initializeModels = require('../utils/modelInitializer');
 const { attachPortalModels } = require('../utils/portalSchema');
+const { attachArticuloImagenes } = require('../utils/articuloImagenesSchema');
 const backupMaintenance = require('../utils/backupMaintenance');
 
 function modelosDe(sequelize) {
@@ -45,6 +46,7 @@ async function abrirEmpresa(decoded, res) {
   const empresaDB = await DBManager.getConnectionWithConfig(empresaData);
   const models = modelosDe(empresaDB);
   await attachPortalModels(empresaDB, models);
+  await attachArticuloImagenes(empresaDB, models);
   return { empresaData, empresaDB, models };
 }
 

@@ -3,6 +3,7 @@ const Empresa = require('../models/Empresa');
 const DBManager = require('../utils/DBManager');
 const initializeModels = require('../utils/modelInitializer');
 const { ensureCostoHistorialSchema } = require('../utils/costoHistorial');
+const { attachArticuloImagenes } = require('../utils/articuloImagenesSchema');
 
 function modelosDe(sequelize) {
   if (!sequelize) return null;
@@ -82,6 +83,7 @@ const getEmpresaConnection = async (req, res, next) => {
 
     const models = modelosDe(empresaDB);
     await ensureCostoHistorialSchema(empresaDB);
+    await attachArticuloImagenes(empresaDB, models);
 
     if (!models) {
       console.error('❌ Error: No se pudieron inicializar los modelos');

@@ -8,6 +8,7 @@ const {
   redondear2
 } = require('../utils/portalPrecios');
 const { precioListaSinIva } = require('../utils/precioListaArticulo');
+const { urlsPrincipalesPorCodigos } = require('../utils/articuloImagenesSchema');
 
 function parsePreventas(json) {
   if (json.documentos) {
@@ -71,9 +72,10 @@ async function serializarPedido(pedido, models) {
     ? await models.Articulo.findAll({ where: { Codigo: { [Op.in]: codigos } } })
     : [];
   const artMap = new Map(articulos.map((a) => [a.Codigo, a]));
+  const imagenes = await urlsPrincipalesPorCodigos(models, codigos);
   const items = base.items.map((item) => {
     const extra = enriquecerItem(item, artMap.get(item.codigoArticulo), ctx.mostrarConIva, ctx.lista);
-    return { ...item, ...extra };
+    return { ...item, ...extra, imagen: imagenes.get(item.codigoArticulo) || null };
   });
   const importeTotalSinIva = redondear2(
     items.reduce((acc, it) => acc + Number(it.cantidad) * Number(it.precioSinIva || 0), 0)

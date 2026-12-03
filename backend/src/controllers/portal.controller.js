@@ -9,6 +9,7 @@ const { attachPortalModels } = require('../utils/portalSchema');
 const { verifyPin } = require('../utils/portalPin');
 const { contextoPreciosPortal, preciosDeArticulo, nivelStock } = require('../utils/portalPrecios');
 const portalPedidoService = require('../services/portalPedido.service');
+const { urlsPrincipalesPorCodigos, galeriaPorCodigos } = require('../utils/articuloImagenesSchema');
 
 const DUMMY_HASH = bcrypt.hashSync('__janus314-portal-dummy__', 12);
 
@@ -345,16 +346,23 @@ exports.catalogo = async (req, res) => {
       offset
     });
 
+    const galerias = await galeriaPorCodigos(
+      req.models,
+      rows.map((a) => a.Codigo)
+    );
+
     return res.json({
       success: true,
       data: {
         items: rows.map((a) => {
           const precios = preciosDeArticulo(a, ctx.lista, ctx.mostrarConIva);
+          const fotos = galerias.get(a.Codigo) || [];
           return {
             codigo: a.Codigo,
             descripcion: a.Descripcion,
             unidad: a.UnidadVenta,
-            imagen: null,
+            imagen: fotos[0] || null,
+            imagenes: fotos,
             stock: nivelStock(a),
             ...precios
           };

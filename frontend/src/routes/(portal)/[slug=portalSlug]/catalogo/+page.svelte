@@ -7,6 +7,7 @@
 	import ProductPlaceholder from '$lib/components/portal/ProductPlaceholder.svelte';
 	import PrecioPortal from '$lib/components/portal/PrecioPortal.svelte';
 	import StockBateria from '$lib/components/portal/StockBateria.svelte';
+	import GaleriaProducto from '$lib/components/portal/GaleriaProducto.svelte';
 	import { Minus, Plus, Search } from 'lucide-svelte';
 
 	const slug = $derived($page.params.slug || '');
@@ -19,6 +20,7 @@
 		precioConIva: number;
 		ivaIncluido: boolean;
 		imagen: string | null;
+		imagenes?: string[];
 		stock?: 'empty' | 'low' | 'medium' | 'high';
 		unidad?: string;
 	};
@@ -30,6 +32,7 @@
 	let cantidades = $state<Record<string, number>>({});
 	let guardando = $state(false);
 	let mostrarBienvenida = $state(false);
+	let galeria = $state<{ nombre: string; imagenes: string[] } | null>(null);
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -93,6 +96,17 @@
 		}, 400);
 	}
 
+	function fotosDe(prod: ItemCat) {
+		if (prod.imagenes && prod.imagenes.length) return prod.imagenes;
+		return prod.imagen ? [prod.imagen] : [];
+	}
+
+	function abrirGaleria(prod: ItemCat) {
+		const fotos = fotosDe(prod);
+		if (!fotos.length) return;
+		galeria = { nombre: prod.descripcion, imagenes: fotos };
+	}
+
 	function setCant(codigo: string, value: number) {
 		const n = Math.max(0, value);
 		cantidades = { ...cantidades, [codigo]: n };
@@ -135,10 +149,24 @@
 			{#each items as prod (prod.codigo)}
 				<li class="overflow-hidden rounded-3xl bg-white/5 ring-1 ring-white/10">
 					<div class="relative aspect-square">
-						<ProductPlaceholder nombre={prod.descripcion} imagen={prod.imagen} />
-						<div class="absolute right-2 top-2">
+						<button
+							type="button"
+							class="block h-full w-full"
+							onclick={() => abrirGaleria(prod)}
+							disabled={fotosDe(prod).length === 0}
+						>
+							<ProductPlaceholder nombre={prod.descripcion} imagen={prod.imagen} />
+						</button>
+						<div class="pointer-events-none absolute right-2 top-2">
 							<StockBateria nivel={prod.stock ?? 'empty'} />
 						</div>
+						{#if fotosDe(prod).length > 1}
+							<span
+								class="pointer-events-none absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white"
+							>
+								{fotosDe(prod).length} fotos
+							</span>
+						{/if}
 					</div>
 					<div class="space-y-2 p-3">
 						<p class="line-clamp-2 min-h-10 text-sm font-medium leading-snug">{prod.descripcion}</p>
@@ -184,6 +212,14 @@
 		</span>
 	</a>
 </div>
+
+{#if galeria}
+	<GaleriaProducto
+		nombre={galeria.nombre}
+		imagenes={galeria.imagenes}
+		oncerrar={() => (galeria = null)}
+	/>
+{/if}
 
 {#if mostrarBienvenida}
 	<div class="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">

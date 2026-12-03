@@ -58,7 +58,8 @@
     Store,
     Bug,
     Database,
-    Trash2
+    Trash2,
+    Image
   } from 'lucide-svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
   import { devOptions } from '$lib/stores/devOptionsStore';
@@ -163,6 +164,7 @@
     
     // Submenús - Productos
     'productos-list': Box,
+    'productos-imagenes': Image,
     'stock': Boxes,
     'existencia': Boxes,
     'rubros-list': Tag,
@@ -271,6 +273,7 @@
       icon: 'productos',
       submenus: [
         { label: 'Productos', url: '/productos', icon: 'productos-list' },
+        { label: 'Imágenes', url: '/productos/imagenes', icon: 'productos-imagenes' },
         { label: 'Stock - movimientos', url: '/productos/stock', icon: 'stock' },
         { label: 'Existencia', url: '/productos/existencia', icon: 'existencia' },
         { label: 'Rubros', url: '/rubros', icon: 'rubros-list' },

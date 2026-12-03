@@ -85,7 +85,8 @@ export function getLabelFromUrl(url: string): string {
     '/desarrollador/resetear': 'Base de datos - resetear',
     '/desarrollador/clientes': 'Clientes - importar',
     '/desarrollador/productos': 'Productos - importar',
-    '/ventas/portal-pedidos': 'Pedidos portal'
+    '/ventas/portal-pedidos': 'Pedidos portal',
+    '/productos/imagenes': 'Imágenes de productos'
   };
   if (etiquetasExactas[url]) return etiquetasExactas[url];
 

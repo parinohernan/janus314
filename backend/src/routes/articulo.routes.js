@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const articuloController = require("../controllers/articulo.controller");
+const articuloImagenController = require("../controllers/articuloImagen.controller");
 const getEmpresaConnection = require("../middleware/dbConnection");
 const multer = require('multer');
 const path = require('path');
@@ -36,6 +37,17 @@ const uploadCsv = multer({
   limits: { fileSize: 20 * 1024 * 1024 }
 }).single('archivo');
 
+const uploadImagenArticulo = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: function (req, file, cb) {
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.mimetype)) {
+      return cb(new Error('Solo se permiten JPG, PNG o WebP'));
+    }
+    cb(null, true);
+  }
+}).single('imagen');
+
 // Rutas específicas primero
 router.post("/procesar-lista-precios", upload.single('archivo'), articuloController.procesarListaPrecios);
 router.post("/importar-catalogo", (req, res, next) => {
@@ -66,6 +78,17 @@ router.post("/pos/ensure-varios", articuloController.ensurePosVarios);
 router.post("/subproductos/por-padres", articuloController.subproductosPorPadres);
 
 // Rutas con parámetros después
+router.get("/:id/imagenes", articuloImagenController.listar);
+router.post("/:id/imagenes", (req, res, next) => {
+  uploadImagenArticulo(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ success: false, error: err.message || 'No se pudo leer la imagen' });
+    }
+    next();
+  });
+}, articuloImagenController.subir);
+router.put("/:id/imagenes/:imagenId", articuloImagenController.marcarPrincipal);
+router.delete("/:id/imagenes/:imagenId", articuloImagenController.eliminar);
 router.get("/:id/subproductos", articuloController.getSubproductos);
 router.put("/:id/subproductos", articuloController.putSubproductos);
 router.get("/:id/costo-historico", articuloController.getCostoHistoricoArticulo);

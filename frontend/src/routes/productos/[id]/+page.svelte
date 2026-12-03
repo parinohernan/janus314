@@ -7,6 +7,7 @@
   import { PUBLIC_API_URL } from '$env/static/public';
   import { ConfiguracionService } from '$lib/services/ConfiguracionService';
   import { ArticuloService } from '$lib/services/ArticuloService';
+  import ArticuloImagenes from '$lib/components/productos/ArticuloImagenes.svelte';
   import {
     MODO_LISTA_POR_DEFECTO,
     NUMEROS_LISTA,
@@ -629,6 +630,15 @@
               />
             </div>
           </div>
+        </div>
+
+        <div>
+          <h2 class="mb-3 border-b pb-2 text-lg font-medium text-gray-800">Imágenes</h2>
+          {#if isEditing && articulo.Codigo}
+            <ArticuloImagenes codigo={articulo.Codigo} />
+          {:else}
+            <p class="text-sm text-gray-500">Guardá el producto primero para poder cargar fotos.</p>
+          {/if}
         </div>
         
         <!-- Clasificación y relaciones -->
