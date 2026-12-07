@@ -32,6 +32,38 @@ function extraerClavesFactura(item) {
   };
 }
 
+/** Días hacia atrás de la factura donde puede estar la preventa. El máximo visto en 2025-2026 es 31. */
+const DIAS_PREVENTA_ANTES = 45;
+const DIAS_PREVENTA_DESPUES = 2;
+
+function fechaIso(valor) {
+  if (!valor) return null;
+  if (valor instanceof Date && !Number.isNaN(valor.getTime())) {
+    return valor.toISOString().slice(0, 10);
+  }
+  const coincidencia = String(valor).match(/^(\d{4}-\d{2}-\d{2})/);
+  return coincidencia ? coincidencia[1] : null;
+}
+
+function sumarDiasIso(iso, dias) {
+  const [anio, mes, dia] = iso.split('-').map(Number);
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia + dias));
+  return fecha.toISOString().slice(0, 10);
+}
+
+/**
+ * Ventana de Fecha de preventa que cubre las facturas pedidas.
+ * idx_fecha_factura es (Fecha, FacturaNumero): sin este rango MySQL lee las ~130.000 preventas.
+ */
+function ventanaPreventa(facturas) {
+  const fechas = facturas.map((item) => fechaIso(item.Fecha ?? item.fecha)).filter(Boolean).sort();
+  if (!fechas.length) return null;
+  return {
+    desde: sumarDiasIso(fechas[0], -DIAS_PREVENTA_ANTES),
+    hasta: sumarDiasIso(fechas[fechas.length - 1], DIAS_PREVENTA_DESPUES),
+  };
+}
+
 /**
  * Genera cláusula OR para matchear facturas por tipo/sucursal/número (con CAST).
  */
@@ -56,6 +88,27 @@ function buildFacturaMatchOrClause(facturas, alias = 'f') {
   return { orParts, replacements };
 }
 
+function buildPreventaPorFacturaOrClause(facturas) {
+  const orParts = [];
+  const replacements = {};
+
+  facturas.forEach((item, i) => {
+    const { DocumentoTipo, DocumentoSucursal, DocumentoNumero } = extraerClavesFactura(item);
+    if (!DocumentoTipo || DocumentoSucursal == null || DocumentoNumero == null || DocumentoNumero === '') return;
+
+    orParts.push(`(
+      p.FacturaTipo = :tipo${i}
+      AND p.FacturaSucursal = :suc${i}
+      AND p.FacturaNumero = :num${i}
+    )`);
+    replacements[`tipo${i}`] = String(DocumentoTipo).trim();
+    replacements[`suc${i}`] = String(DocumentoSucursal).trim();
+    replacements[`num${i}`] = String(DocumentoNumero).trim();
+  });
+
+  return { orParts, replacements };
+}
+
 /**
  * Preventistas (preventa_cabeza.VendedorCodigo) indexados por factura.
  * @returns {Promise<Map<string, { Codigo: string, Descripcion: string|null, Preventa: object }>>}
@@ -63,24 +116,30 @@ function buildFacturaMatchOrClause(facturas, alias = 'f') {
 async function obtenerPreventistasPorFacturas(db, facturas) {
   if (!facturas?.length || !db) return new Map();
 
-  const { orParts, replacements } = buildFacturaMatchOrClause(facturas);
+  const { orParts, replacements } = buildPreventaPorFacturaOrClause(facturas);
   if (!orParts.length) return new Map();
+
+  const ventana = ventanaPreventa(facturas);
+  if (ventana) {
+    replacements.desde = ventana.desde;
+    replacements.hasta = ventana.hasta;
+  }
 
   const rows = await db.query(
     `
     SELECT
-      f.DocumentoTipo,
-      f.DocumentoSucursal,
-      f.DocumentoNumero,
+      p.FacturaTipo AS DocumentoTipo,
+      p.FacturaSucursal AS DocumentoSucursal,
+      p.FacturaNumero AS DocumentoNumero,
       p.VendedorCodigo AS PreventistaCodigo,
       v.Descripcion AS PreventistaDescripcion,
       p.DocumentoTipo AS PreventaTipo,
       p.DocumentoSucursal AS PreventaSucursal,
       p.DocumentoNumero AS PreventaNumero
     FROM preventa_cabeza p
-    ${JOIN_PREVENTA_A_FACTURA}
     LEFT JOIN t_vendedores v ON v.Codigo = p.VendedorCodigo
     WHERE ${WHERE_PREVENTA_VIGENTE_FACTURADA}
+      ${ventana ? 'AND p.Fecha >= :desde AND p.Fecha <= :hasta' : ''}
       AND (${orParts.join(' OR ')})
     `,
     { replacements, type: QueryTypes.SELECT }
