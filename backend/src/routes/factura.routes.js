@@ -6,6 +6,7 @@ const getEmpresaConnection = require("../middleware/dbConnection");
 
 // Listar facturas con paginación y filtros
 router.get("/", facturaController.listarFacturas);
+router.get("/pantalla", facturaController.abrirPantalla);
 
 // Obtener detalle de una factura
 router.get("/:tipo/:sucursal/:numero", facturaController.obtenerFactura);

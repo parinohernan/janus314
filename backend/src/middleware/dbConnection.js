@@ -13,6 +13,15 @@ function modelosDe(sequelize) {
 }
 const restrictContador = require('./restrictContador');
 const backupMaintenance = require('../utils/backupMaintenance');
+const empresaCache = require('../utils/empresaCache');
+
+async function empresaActiva(empresaId) {
+  const cacheada = empresaCache.leer(empresaId);
+  if (cacheada) return cacheada;
+  const empresa = await Empresa.findByPk(empresaId);
+  if (!empresa) return null;
+  return empresaCache.guardar(empresa);
+}
 
 const getEmpresaConnection = async (req, res, next) => {
   try {
@@ -46,8 +55,7 @@ const getEmpresaConnection = async (req, res, next) => {
       });
     }
 
-    // Buscar la empresa
-    const empresaData = await Empresa.findByPk(decoded.empresaId);
+    const empresaData = await empresaActiva(decoded.empresaId);
     if (!empresaData) {
       return res.status(401).json({
         success: false,
@@ -173,7 +181,7 @@ async function requireAuthEmpresaOnly(req, res, next) {
       });
     }
 
-    const empresaData = await Empresa.findByPk(decoded.empresaId);
+    const empresaData = await empresaActiva(decoded.empresaId);
     if (!empresaData) {
       return res.status(401).json({
         success: false,

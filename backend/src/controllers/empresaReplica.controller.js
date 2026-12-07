@@ -1,6 +1,7 @@
 const { Sequelize, QueryTypes } = require('sequelize');
 const Empresa = require('../models/Empresa');
 const DBManager = require('../utils/DBManager');
+const empresaCache = require('../utils/empresaCache');
 
 const SONDEO_MS = 15000;
 
@@ -199,6 +200,7 @@ exports.actualizarReplica = async (req, res) => {
     if (claveNueva) cambios.db_replica_password = claveNueva;
 
     await empresa.update(cambios);
+    empresaCache.invalidar(empresa.id);
     await DBManager.closeConnectionForEmpresa(empresa.id);
 
     res.json({ success: true, data: datosConexion(empresa) });

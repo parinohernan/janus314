@@ -18,7 +18,7 @@
   import CaeManualModal from '$lib/components/facturas/CaeManualModal.svelte';
   import { fetchWithAuth } from '$lib/utils/fetchWithAuth';
   import { AfipService } from '$lib/services/AfipService';
-  import { VendedorService, type VendedorOption as VendedorOptionType } from '$lib/services/VendedorService';
+  import { type VendedorOption as VendedorOptionType } from '$lib/services/VendedorService';
   import { FacturaService } from '$lib/services/FacturaService';
   import { smartNavigate } from '$lib/utils/navigation';
   import { toast, confirm } from '$lib/utils/toast';
@@ -83,6 +83,7 @@
   // Estado para paginación y filtros
   let facturas: Factura[] = [];
   let totalItems: number = 0;
+  const LIMITES_PAGINA = [10, 25, 50, 100];
   let itemsPerPage: number = 10;
   let currentPage: number = 1;
   let totalPages: number = 0;
@@ -186,8 +187,8 @@
     }
   };
   
-  // Cargar facturas
-  const cargarFacturas = async () => {
+  // Cargar facturas. Al abrir la pantalla, el mismo pedido trae vendedores y formas de pago.
+  const cargarFacturas = async (pantalla = false) => {
     try {
       loading = true;
       error = null;
@@ -206,7 +207,7 @@
       params.append('fechaDesde', aISOFecha(fechaDesde));
       params.append('fechaHasta', aISOFecha(fechaHasta));
       
-      const response = await fetchWithAuth(`/facturas?${params}`);
+      const response = await fetchWithAuth(`${pantalla ? '/facturas/pantalla' : '/facturas'}?${params}`);
       
       if (!response.ok) {
         if (response.status === 500) {
@@ -218,6 +219,18 @@
       
       const data = await response.json();
       facturas = data.items;
+      if (pantalla) {
+        vendedoresOptions = (data.vendedores || [])
+          .filter((item: { Activo?: number }) => Number(item.Activo) === 1)
+          .map((item: { Codigo?: string; Descripcion?: string }) => ({
+            value: item.Codigo || '',
+            label: item.Descripcion || 'Sin nombre'
+          }));
+        formasPago = (data.formasPago || []).map((item: { Codigo: string; Descripcion: string }) => ({
+          value: item.Codigo,
+          label: item.Descripcion
+        }));
+      }
       console.log("facturas", facturas);
       totalItems = data.meta.totalItems;
       currentPage = data.meta.currentPage;
@@ -236,7 +249,8 @@
           pagoTipo: filtroPagoTipo,
           fechaDesde: aISOFecha(fechaDesde),
           fechaHasta: aISOFecha(fechaHasta),
-          clienteBusqueda: clienteBusqueda
+          clienteBusqueda: clienteBusqueda,
+          itemsPerPage
         }
       });
       
@@ -255,6 +269,17 @@
       cargarFacturas();
     }
   };
+
+  const limiteValido = (valor: unknown) => {
+    const n = parseInt(String(valor), 10);
+    return LIMITES_PAGINA.includes(n) ? n : 10;
+  };
+
+  const cambiarCantidad = (event: Event) => {
+    itemsPerPage = limiteValido((event.currentTarget as HTMLSelectElement).value);
+    currentPage = 1;
+    cargarFacturas();
+  };
   
   // Función auxiliar para guardar el estado actual
   const guardarEstadoActual = () => {
@@ -267,7 +292,8 @@
         vendedor: filtroVendedor,
         fechaDesde: aISOFecha(fechaDesde),
         fechaHasta: aISOFecha(fechaHasta),
-        clienteBusqueda: clienteBusqueda
+        clienteBusqueda: clienteBusqueda,
+        itemsPerPage
       }
     };
     
@@ -319,6 +345,7 @@
     params.set('fechaDesde', aISOFecha(fechaDesde));
     params.set('fechaHasta', aISOFecha(fechaHasta));
     params.set('page', currentPage.toString());
+    params.set('limit', itemsPerPage.toString());
     params.set('scroll', Math.round(window.scrollY).toString());
     if (clienteBusqueda) params.set('clienteBusqueda', clienteBusqueda);
     return params.toString();
@@ -455,31 +482,6 @@
   onMount(async () => {
     console.log('🔄 Montando componente de facturas...');
     
-    // Cargar vendedores
-    try {
-    vendedoresLoading = true;
-      const vendedoresData = await VendedorService.obtenerVendedoresActivos();
-      vendedoresOptions = vendedoresData;
-    } catch (err) {
-      console.error('Error cargando vendedores:', err);
-      } finally {
-      vendedoresLoading = false;
-      }
-    
-    // Cargar formas de pago para filtro y columna
-    try {
-      const resPago = await fetchWithAuth('/tipos-pago');
-      if (resPago.ok) {
-        const dataPago = await resPago.json();
-        formasPago = (dataPago.items || []).map((item: { Codigo: string; Descripcion: string }) => ({
-          value: item.Codigo,
-          label: item.Descripcion
-        }));
-      }
-    } catch (err) {
-      console.error('Error cargando formas de pago:', err);
-    }
-    
     const searchParams = $page.url.searchParams;
     const hasUrlState = searchParams.has('tipo') || searchParams.has('cliente') || searchParams.has('fechaDesde') || searchParams.has('page') || searchParams.has('pagoTipo');
     
@@ -498,6 +500,7 @@
       clienteBusqueda = searchParams.get('clienteBusqueda') || '';
       const pageParam = searchParams.get('page');
       currentPage = pageParam ? Math.max(1, parseInt(pageParam, 10)) : 1;
+      if (searchParams.has('limit')) itemsPerPage = limiteValido(searchParams.get('limit'));
       const scrollParam = searchParams.get('scroll');
       if (scrollParam) scrollToRestore = Math.max(0, parseInt(scrollParam, 10));
       console.log('✅ Filtros y scroll restaurados desde URL');
@@ -517,12 +520,13 @@
             filtrosGuardados.fechaHasta
           ));
           clienteBusqueda = filtrosGuardados.clienteBusqueda || '';
+          if (filtrosGuardados.itemsPerPage) itemsPerPage = limiteValido(filtrosGuardados.itemsPerPage);
         }
         if (typeof savedState.scroll === 'number') scrollToRestore = savedState.scroll;
       }
     }
     
-    await cargarFacturas();
+    await cargarFacturas(true);
     
     if (scrollToRestore != null) {
       requestAnimationFrame(() => {
@@ -1078,8 +1082,29 @@
     </div>
     
     <!-- Paginación -->
-    {#if totalPages > 1}
-      <div class="flex justify-center mt-4">
+    {#if totalItems > 0}
+      <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+          <span>
+            Mostrando <span class="font-medium">{(currentPage - 1) * itemsPerPage + 1}</span>
+            a <span class="font-medium">{Math.min(currentPage * itemsPerPage, totalItems)}</span>
+            de <span class="font-medium">{totalItems}</span>
+          </span>
+          <label for="facturasPorPagina" class="inline-flex items-center gap-2">
+            Mostrar
+            <select
+              id="facturasPorPagina"
+              class="rounded-md border border-gray-300 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              value={String(itemsPerPage)}
+              on:change={cambiarCantidad}
+            >
+              {#each LIMITES_PAGINA as cantidad}
+                <option value={String(cantidad)}>{cantidad}</option>
+              {/each}
+            </select>
+          </label>
+        </div>
+        {#if totalPages > 1}
         <nav class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">
           <button 
             class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50"
@@ -1140,6 +1165,7 @@
             </svg>
           </button>
         </nav>
+        {/if}
       </div>
     {/if}
   {/if}

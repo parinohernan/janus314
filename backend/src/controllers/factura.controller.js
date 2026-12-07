@@ -10,12 +10,14 @@ const { paginacionFacturasCliente } = require('../utils/paginacionFacturasClient
 const articuloSubproductoService = require('../services/articuloSubproducto.service');
 const { aplicarTotalesAFactura } = require('../templates/pdf/common/precioItem');
 
-// Obtener listado de facturas (con paginación y filtros)
-exports.listarFacturas = async (req, res) => {
-  try {
+const CATALOGO_TTL_MS = 10 * 60 * 1000;
+const catalogoPantallaCache = new Map();
+
+async function armarListadoFacturas(req) {
     const { FacturaCabeza, Cliente, Vendedor } = req.models;
     const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 10;
+    const limitPedido = parseInt(req.query.limit, 10);
+    const limit = Math.min(100, Math.max(1, Number.isFinite(limitPedido) ? limitPedido : 10));
     const offset = (page - 1) * limit;
     const tipo = req.query.tipo || null;
     const clienteCodigo = req.query.cliente || null;
@@ -104,7 +106,7 @@ exports.listarFacturas = async (req, res) => {
 
     const itemsConPreventista = await adjuntarPreventistasAFacturas(itemsMapeados, req.db);
 
-    res.json({
+    return {
       items: itemsConPreventista,
       meta: {
         totalItems: facturas.count,
@@ -112,9 +114,65 @@ exports.listarFacturas = async (req, res) => {
         currentPage: page,
         totalPages: Math.ceil(facturas.count / limit),
       },
-    });
+    };
+}
+
+async function catalogoPantalla(req) {
+  const empresaId = String(req.empresaData.id);
+  const guardado = catalogoPantallaCache.get(empresaId);
+  if (guardado && guardado.expira > Date.now()) return guardado.datos;
+
+  const { Vendedor, TipoDePago } = req.models;
+  const [vendedores, formasPago] = await Promise.all([
+    Vendedor.findAll({
+      where: { Activo: 1 },
+      attributes: ["Codigo", "Descripcion", "Activo"],
+      order: [["Descripcion", "ASC"]],
+    }),
+    TipoDePago
+      ? TipoDePago.findAll({
+          where: { Activo: true },
+          attributes: ["Codigo", "Descripcion"],
+          order: [["Descripcion", "ASC"]],
+          raw: true,
+        })
+      : [],
+  ]);
+
+  const datos = {
+    vendedores: vendedores.map((item) => (item.toJSON ? item.toJSON() : item)),
+    formasPago,
+  };
+  catalogoPantallaCache.set(empresaId, { datos, expira: Date.now() + CATALOGO_TTL_MS });
+  return datos;
+}
+
+exports.listarFacturas = async (req, res) => {
+  try {
+    res.json(await armarListadoFacturas(req));
   } catch (error) {
     console.error("Error al listar facturas:", error);
+    res.status(500).json({
+      success: false,
+      message: "Error al obtener facturas",
+      error: error.message,
+    });
+  }
+};
+
+exports.abrirPantalla = async (req, res) => {
+  try {
+    const [listado, catalogo] = await Promise.all([
+      armarListadoFacturas(req),
+      catalogoPantalla(req),
+    ]);
+    res.json({
+      ...listado,
+      vendedores: catalogo.vendedores,
+      formasPago: catalogo.formasPago,
+    });
+  } catch (error) {
+    console.error("Error al abrir el listado de facturas:", error);
     res.status(500).json({
       success: false,
       message: "Error al obtener facturas",
