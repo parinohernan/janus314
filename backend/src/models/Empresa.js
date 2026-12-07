@@ -9,6 +9,7 @@ class Empresa extends Model {
   toJSON() {
     const values = { ...this.dataValues };
     delete values.arca_admin_key;
+    delete values.db_replica_password;
     return values;
   }
 }
@@ -44,6 +45,27 @@ const initEmpresa = () => {
       type: DataTypes.INTEGER,
       allowNull: false,
       defaultValue: 3306
+    },
+    usar_replica_lectura: {
+      type: DataTypes.TINYINT,
+      allowNull: false,
+      defaultValue: 0
+    },
+    db_replica_host: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    db_replica_port: {
+      type: DataTypes.INTEGER,
+      allowNull: true
+    },
+    db_replica_user: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    db_replica_password: {
+      type: DataTypes.STRING,
+      allowNull: true
     },
     arcaendpoint: {
       type: DataTypes.STRING,

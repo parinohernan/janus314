@@ -10,6 +10,42 @@ const CajaMovimientos = require('../models/cajaMovimientos.model');
 const CajaArqueoDetalle = require('../models/cajaArqueoDetalle.model');
 const { initializeAssociations } = require('../models/cajaAssociations');
 
+function usaReplicaLectura(empresaConfig) {
+  const activo = Number(empresaConfig.usar_replica_lectura) === 1;
+  const host = String(empresaConfig.db_replica_host || '').trim();
+  return activo && host.length > 0;
+}
+
+function credencialesReplica(empresaConfig, override = {}) {
+  const userOverride = override.user !== undefined ? String(override.user || '').trim() : null;
+  const userReplica = userOverride !== null
+    ? userOverride
+    : String(empresaConfig.db_replica_user || '').trim();
+  const user = userReplica || empresaConfig.db_user;
+  const claveReplica = override.password !== undefined && String(override.password) !== ''
+    ? String(override.password)
+    : (empresaConfig.db_replica_password || '');
+  const password = userReplica ? (claveReplica || empresaConfig.db_password) : empresaConfig.db_password;
+  return { user, password };
+}
+
+function medirPool(pool) {
+  if (!pool) return { active: 0, max: 0, idle: 0 };
+  if (pool.read || pool.write) {
+    const read = medirPool(pool.read);
+    const write = medirPool(pool.write);
+    return {
+      active: read.active + write.active,
+      max: read.max + write.max,
+      idle: read.idle + write.idle
+    };
+  }
+  const idle = Number.isFinite(pool.idleCount) ? pool.idleCount : (pool.available || 0);
+  const total = Number.isFinite(pool.totalCount) ? pool.totalCount : (pool.size || 0);
+  const max = pool.maxSize || pool.max || 0;
+  return { active: total - idle, max, idle };
+}
+
 // NUEVO: importar modelos de factura y dependencias
 const FacturaCabezaDef = require('../models/facturaCabeza.model');
 const FacturaItemDef = require('../models/facturaItem.model');
@@ -140,6 +176,7 @@ class DBManager {
       return this.pools.get(empresaConfig.id);
     }
 
+    let sequelize;
     try {
       // Mostrar información de conexión
       console.log('=== Datos de conexión para empresa ===');
@@ -149,38 +186,68 @@ class DBManager {
       console.log('Puerto:', empresaConfig.db_port || 3306);
       console.log('Base de datos:', empresaConfig.db_name);
       console.log('Usuario:', empresaConfig.db_user);
+      const replicaLectura = usaReplicaLectura(empresaConfig);
+      const lectura = credencialesReplica(empresaConfig);
+      if (replicaLectura) {
+        console.log('Réplica de lectura:', empresaConfig.db_replica_host, empresaConfig.db_replica_port || 3306, 'usuario', lectura.user);
+      }
       console.log('===================================');
 
+      const opciones = {
+        host: empresaConfig.db_host,
+        port: empresaConfig.db_port || 3306,
+        dialect: 'mysql',
+        pool: {
+          max: parseInt(process.env.DB_POOL_MAX || '10'),
+          min: parseInt(process.env.DB_POOL_MIN || '2'),
+          acquire: parseInt(process.env.DB_POOL_ACQUIRE || '60000'),
+          idle: parseInt(process.env.DB_POOL_IDLE || '30000'),
+          evict: parseInt(process.env.DB_POOL_EVICT || '60000')
+        },
+        logging: process.env.NODE_ENV === 'development',
+        dialectOptions: {
+          connectTimeout: 60000,
+          acquireTimeout: 60000,
+          timeout: 60000,
+          timezone: "-03:00"
+        },
+        timezone: "-03:00"
+      };
+
+      if (replicaLectura) {
+        opciones.replication = {
+          write: {
+            host: empresaConfig.db_host,
+            port: empresaConfig.db_port || 3306,
+            username: empresaConfig.db_user,
+            password: empresaConfig.db_password
+          },
+          read: [{
+            host: String(empresaConfig.db_replica_host).trim(),
+            port: empresaConfig.db_replica_port || 3306,
+            username: lectura.user,
+            password: lectura.password
+          }]
+        };
+      }
+
       // Crear nueva conexión con configuración optimizada
-      const sequelize = new Sequelize(
+      sequelize = new Sequelize(
         empresaConfig.db_name,
         empresaConfig.db_user,
         empresaConfig.db_password,
-        {
-          host: empresaConfig.db_host,
-          port: empresaConfig.db_port || 3306,
-          dialect: 'mysql',
-          pool: {
-            max: parseInt(process.env.DB_POOL_MAX || '10'),
-            min: parseInt(process.env.DB_POOL_MIN || '2'),
-            acquire: parseInt(process.env.DB_POOL_ACQUIRE || '60000'),
-            idle: parseInt(process.env.DB_POOL_IDLE || '30000'),
-            evict: parseInt(process.env.DB_POOL_EVICT || '60000')
-          },
-          logging: process.env.NODE_ENV === 'development',
-          dialectOptions: {
-            connectTimeout: 60000,
-            acquireTimeout: 60000,
-            timeout: 60000,
-            timezone: "-03:00"
-          },
-          timezone: "-03:00"
-        }
+        opciones
       );
 
-      // Probar la conexión con timeout
+      // Probar la conexión con timeout. authenticate() es un SELECT:
+      // con réplica pega en la copia, así que el master se prueba aparte.
       await Promise.race([
-        sequelize.authenticate(),
+        (async () => {
+          await sequelize.authenticate();
+          if (replicaLectura) {
+            await sequelize.query('SELECT 1', { useMaster: true });
+          }
+        })(),
         new Promise((_, reject) => 
           setTimeout(() => reject(new Error('Timeout al conectar')), 30000)
         )
@@ -196,6 +263,9 @@ class DBManager {
       
       return sequelize;
     } catch (error) {
+      if (sequelize) {
+        try { await sequelize.close(); } catch (_) { /* la conexión no llegó a abrirse */ }
+      }
       console.error(`❌ Error al obtener conexión para empresa ${empresaConfig.id}:`, error);
       throw error;
     }
@@ -242,11 +312,7 @@ class DBManager {
   async getPoolStatus() {
     const status = {};
     for (const [empresaId, sequelize] of this.pools.entries()) {
-      status[empresaId] = {
-        active: sequelize.connectionManager.pool.totalCount - sequelize.connectionManager.pool.idleCount,
-        max: sequelize.connectionManager.pool.maxSize,
-        idle: sequelize.connectionManager.pool.idleCount
-      };
+      status[empresaId] = medirPool(sequelize.connectionManager.pool);
     }
     return status;
   }
@@ -256,6 +322,8 @@ class DBManager {
    * Invalida también la config de esa empresa en caché para que el próximo login use datos frescos.
    */
   async closeConnectionForEmpresa(empresaId) {
+    const cacheKey = cache.getKeyForEmpresa(empresaId);
+    await cache.del(cacheKey);
     if (!this.pools.has(empresaId)) {
       return;
     }
@@ -273,8 +341,6 @@ class DBManager {
       this.pools.delete(empresaId);
       console.log(`✅ Conexión cerrada y eliminada del pool para empresa ${empresaId}`);
     }
-    const cacheKey = cache.getKeyForEmpresa(empresaId);
-    await cache.del(cacheKey);
   }
 
   async shutdown() {

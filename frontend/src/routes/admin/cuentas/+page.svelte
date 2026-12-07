@@ -167,7 +167,10 @@
 			<h1 class="text-lg font-semibold">Cuentas de acceso</h1>
 			<p class="text-xs text-slate-300">Usuario y contraseña hasheada → empresa + vendedor</p>
 		</div>
-		<Button type="button" variant="secondary" size="sm" on:click={salir}>Cerrar sesión</Button>
+		<div class="flex items-center gap-3">
+			<a href="/admin/empresas" class="text-sm text-slate-200 hover:text-white">Empresas</a>
+			<Button type="button" variant="secondary" size="sm" on:click={salir}>Cerrar sesión</Button>
+		</div>
 	</header>
 
 	<main class="max-w-5xl mx-auto p-6 space-y-8">

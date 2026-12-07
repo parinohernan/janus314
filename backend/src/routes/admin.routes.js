@@ -4,6 +4,7 @@ const DBManager = require('../utils/DBManager');
 const adminAuth = require('../middlewares/adminAuth');
 const { validateAllSchemas } = require('../scripts/validate-schemas');
 const cuentaAccesoController = require('../controllers/cuentaAcceso.controller');
+const empresaReplicaController = require('../controllers/empresaReplica.controller');
 
 router.use(adminAuth);
 
@@ -44,6 +45,9 @@ router.get('/cuentas', cuentaAccesoController.listarCuentas);
 router.post('/cuentas', cuentaAccesoController.crearCuenta);
 router.patch('/cuentas/:id', cuentaAccesoController.actualizarCuenta);
 router.get('/empresas', cuentaAccesoController.listarEmpresas);
+router.get('/empresas/conexiones', empresaReplicaController.listarConexiones);
+router.patch('/empresas/:id/replica', empresaReplicaController.actualizarReplica);
+router.post('/empresas/:id/probar-replica', empresaReplicaController.probarReplica);
 router.get('/empresas/:id/vendedores', cuentaAccesoController.listarVendedoresEmpresa);
 
 module.exports = router;
