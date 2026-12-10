@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
@@ -10,7 +10,7 @@
 	import BultoPortal from '$lib/components/portal/BultoPortal.svelte';
 	import StockBateria from '$lib/components/portal/StockBateria.svelte';
 	import GaleriaProducto from '$lib/components/portal/GaleriaProducto.svelte';
-	import { Camera, Minus, Plus, Search } from 'lucide-svelte';
+	import { Camera, Minus, Plus, Search, X } from 'lucide-svelte';
 
 	const ruta = $derived($page.params.slug || '');
 	const slug = $derived(baseSlug(ruta));
@@ -51,6 +51,11 @@
 	let codigoFoto = $state('');
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
+	let searchEl: HTMLDivElement | undefined;
+	let inputFijo: HTMLInputElement | undefined;
+	let searchEnVista = $state(true);
+	let searchFijada = $state(false);
+	let headerH = $state(72);
 
 	onMount(async () => {
 		if (!$portalAuth || $portalAuth.slug !== slug) {
@@ -72,7 +77,29 @@
 			/* vacío */
 		}
 		await cargar();
+
+		const header = document.querySelector('.portal-shell header');
+		const medir = () => {
+			headerH = header?.getBoundingClientRect().height ?? 72;
+		};
+		medir();
+
+		const io = new IntersectionObserver(
+			([entry]) => {
+				searchEnVista = entry.isIntersecting;
+				if (entry.isIntersecting) searchFijada = false;
+			},
+			{ rootMargin: `-${headerH + 8}px 0px 0px 0px`, threshold: 0 }
+		);
+		if (searchEl) io.observe(searchEl);
+		return () => io.disconnect();
 	});
+
+	async function abrirBusqueda() {
+		searchFijada = true;
+		await tick();
+		inputFijo?.focus();
+	}
 
 	async function cargar() {
 		loading = true;
@@ -221,7 +248,7 @@
 </svelte:head>
 
 <div class="px-4 py-4 pb-28">
-	<div class="relative mb-4">
+	<div class="relative mb-4" bind:this={searchEl}>
 		<div class="pointer-events-none absolute left-3 top-3.5 text-white/40">
 			<Search size={18} />
 		</div>
@@ -232,6 +259,51 @@
 			oninput={onSearch}
 		/>
 	</div>
+
+	{#if !searchEnVista && !searchFijada}
+		<button
+			type="button"
+			class="fixed right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-teal-400 text-slate-950 shadow-lg shadow-teal-900/40"
+			style="top: {headerH + 10}px"
+			onclick={abrirBusqueda}
+			aria-label="Buscar producto"
+		>
+			<Search size={22} />
+			{#if search.trim()}
+				<span class="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-rose-400 ring-2 ring-slate-950"></span>
+			{/if}
+		</button>
+	{/if}
+
+	{#if searchFijada}
+		<div
+			class="fixed inset-x-0 z-30 border-b border-white/10 bg-slate-950/95 backdrop-blur"
+			style="top: {headerH}px"
+		>
+			<div class="mx-auto flex max-w-lg items-center gap-2 px-4 py-3">
+				<div class="relative flex-1">
+					<div class="pointer-events-none absolute left-3 top-3.5 text-white/40">
+						<Search size={18} />
+					</div>
+					<input
+						bind:this={inputFijo}
+						class="w-full rounded-2xl border border-white/10 bg-white/5 py-3 pl-10 pr-4 outline-none ring-teal-400 focus:ring-2"
+						placeholder="Buscar producto…"
+						bind:value={search}
+						oninput={onSearch}
+					/>
+				</div>
+				<button
+					type="button"
+					class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80"
+					onclick={() => (searchFijada = false)}
+					aria-label="Cerrar búsqueda"
+				>
+					<X size={18} />
+				</button>
+			</div>
+		</div>
+	{/if}
 
 	{#if error}
 		<p class="mb-3 rounded-xl bg-rose-500/20 px-3 py-2 text-sm text-rose-100">{error}</p>
