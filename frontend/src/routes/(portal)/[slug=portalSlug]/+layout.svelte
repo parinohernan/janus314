@@ -3,21 +3,26 @@
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
 	import { PortalClienteService } from '$lib/services/PortalClienteService';
+	import { baseSlug, esPortalEmpresa, rutaCliente, rutaEmpresa } from '$lib/portal/rutasPortal';
 	import { ShoppingBag, LayoutGrid, LogOut, History, Users } from 'lucide-svelte';
 
 	let { children } = $props();
 
-	const slug = $derived($page.params.slug || '');
+	const ruta = $derived($page.params.slug || '');
+	const slug = $derived(baseSlug(ruta));
+	const portalEmpresa = $derived(esPortalEmpresa(ruta));
 	const path = $derived($page.url.pathname);
-	const esLogin = $derived(path === `/${slug}` || path === `/${slug}/`);
+	const esLogin = $derived(path === `/${ruta}` || path === `/${ruta}/`);
 	const enCatalogo = $derived(path.includes('/catalogo'));
 	const enPedido = $derived(path.includes('/pedido'));
 	const enHistorial = $derived(path.includes('/historial'));
 	const enElegirCliente = $derived(path.includes('/elegir-cliente'));
 	const logueado = $derived(!!$portalAuth && $portalAuth.slug === slug);
-	const esVendedor = $derived($portalAuth?.rol === 'vendedor');
+	const esVendedor = $derived($portalAuth?.rol === 'vendedor' || $portalAuth?.rol === 'admin');
+	const esAdmin = $derived($portalAuth?.rol === 'admin');
 	const clienteElegido = $derived(!!$portalAuth?.cliente?.codigo);
 	const puedePedir = $derived(logueado && (!esVendedor || clienteElegido));
+	const prefix = $derived(esVendedor ? rutaEmpresa(slug) : rutaCliente(slug));
 
 	let razonSocial = $state('');
 	let logoUrl = $state<string | null>(null);
@@ -46,18 +51,28 @@
 
 	$effect(() => {
 		if (!logueado || esLogin) return;
+		if (esVendedor && !portalEmpresa) {
+			const resto = path.slice(`/${ruta}`.length) || '/catalogo';
+			goto(`${rutaEmpresa(slug)}${resto}`);
+			return;
+		}
+		if (!esVendedor && portalEmpresa) {
+			goto(`${rutaCliente(slug)}/catalogo`);
+			return;
+		}
 		if (esVendedor && !clienteElegido && !enElegirCliente) {
-			goto(`/${slug}/elegir-cliente`);
+			goto(`${rutaEmpresa(slug)}/elegir-cliente`);
 		}
 	});
 
 	function salir() {
 		portalAuth.logout();
-		goto(`/${slug}`);
+		goto(esVendedor ? rutaEmpresa(slug) : rutaCliente(slug));
 	}
 </script>
 
 <div class="portal-shell min-h-[100dvh] bg-slate-950 text-white">
+	{#if !esLogin}
 	<header class="sticky top-0 z-20 border-b border-white/10 bg-slate-950/95 backdrop-blur">
 		<div class="mx-auto flex max-w-lg items-center gap-3 px-4 py-3">
 			{#if logoVisible}
@@ -77,7 +92,8 @@
 				<p class="truncate text-base font-semibold leading-tight">{nombreVisible || 'Portal de pedidos'}</p>
 				{#if logueado && esVendedor}
 					<p class="truncate text-xs text-teal-300/80">
-						Vendedor {$portalAuth?.vendedor?.nombre || $portalAuth?.vendedor?.codigo}
+						{esAdmin ? 'Admin' : 'Vendedor'}
+						{$portalAuth?.vendedor?.nombre || $portalAuth?.vendedor?.codigo}
 					</p>
 					{#if clienteElegido}
 						<p class="truncate text-xs text-white/60">Cliente: {$portalAuth?.cliente?.nombre}</p>
@@ -94,7 +110,7 @@
 				<div class="flex shrink-0 items-center gap-1">
 					{#if esVendedor}
 						<a
-							href="/{slug}/elegir-cliente"
+							href="{prefix}/elegir-cliente"
 							class="rounded-full p-2 {enElegirCliente ? 'text-teal-300 bg-white/10' : 'text-white/70 hover:bg-white/10'}"
 							aria-label="Cambiar cliente"
 							title="Cambiar cliente"
@@ -103,7 +119,7 @@
 						</a>
 					{/if}
 					<a
-						href="/{slug}/historial"
+						href="{prefix}/historial"
 						class="rounded-full p-2 {enHistorial ? 'text-teal-300 bg-white/10' : 'text-white/70 hover:bg-white/10'}"
 						aria-label="Historial de pedidos"
 						title="Historial de pedidos"
@@ -122,8 +138,9 @@
 			{/if}
 		</div>
 	</header>
+	{/if}
 
-	<div class="mx-auto max-w-lg {puedePedir && !esLogin ? 'pb-24' : ''}">
+	<div class="{esLogin ? '' : 'mx-auto max-w-lg'} {puedePedir && !esLogin ? 'pb-24' : ''}">
 		{@render children()}
 	</div>
 
@@ -133,7 +150,7 @@
 		>
 			<div class="mx-auto grid max-w-lg grid-cols-2">
 				<a
-					href="/{slug}/catalogo"
+					href="{prefix}/catalogo"
 					class="flex flex-col items-center gap-1 py-3 text-xs {enCatalogo
 						? 'text-teal-300'
 						: 'text-white/60'}"
@@ -142,7 +159,7 @@
 					Catálogo
 				</a>
 				<a
-					href="/{slug}/pedido"
+					href="{prefix}/pedido"
 					class="flex flex-col items-center gap-1 py-3 text-xs {enPedido
 						? 'text-teal-300'
 						: 'text-white/60'}"

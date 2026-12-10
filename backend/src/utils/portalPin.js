@@ -68,6 +68,9 @@ function validateSlug(slug) {
   if (RESERVED_SLUGS.has(normalized)) {
     return { ok: false, error: 'Ese slug está reservado por el sistema' };
   }
+  if (normalized.endsWith('-2')) {
+    return { ok: false, error: 'El slug no puede terminar en -2 (queda reservado para el portal de la empresa)' };
+  }
   return { ok: true, slug: normalized };
 }
 

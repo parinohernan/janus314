@@ -176,6 +176,7 @@
     PorcentajeIVA2: number;
     PrecioCosto: number;
     UnidadVenta: string;
+    UnidadesPorBulto: number | null;
     Lista1: number;
     Lista2: number;
     Lista3: number;
@@ -228,6 +229,7 @@
     PorcentajeIVA2: 0,
     PrecioCosto: 0,
     UnidadVenta: '',
+    UnidadesPorBulto: null,
     Lista1: 0,
     Lista2: 0,
     Lista3: 0,
@@ -794,6 +796,25 @@
                 maxlength="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
+            </div>
+
+            <div>
+              <label for="unidadesPorBulto" class="block text-sm font-medium text-gray-700 mb-1">
+                Unidades por bulto
+              </label>
+              <input
+                type="number"
+                id="unidadesPorBulto"
+                bind:value={articulo.UnidadesPorBulto}
+                min="1"
+                step="1"
+                placeholder="Vacío = consultar"
+                on:keydown={prevenirSubmitEnEnter}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <p class="mt-1 text-xs text-gray-500">
+                Cuántas unidades trae el pack. En el portal, el precio de lista es el del bulto; el precio por unidad se calcula.
+              </p>
             </div>
           </div>
         </div>

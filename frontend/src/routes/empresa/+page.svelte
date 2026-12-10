@@ -340,9 +340,15 @@
         </div>
         {#if portalSlug}
           <p class="mt-3 text-sm text-gray-500">
-            Enlace:
+            Portal cliente:
             <a class="text-teal-700 underline" href="/{portalSlug}" target="_blank" rel="noreferrer">
               {typeof window !== 'undefined' ? window.location.origin : ''}/{portalSlug}
+            </a>
+          </p>
+          <p class="mt-1 text-sm text-gray-500">
+            Portal empresa:
+            <a class="text-teal-700 underline" href="/{portalSlug}-2" target="_blank" rel="noreferrer">
+              {typeof window !== 'undefined' ? window.location.origin : ''}/{portalSlug}-2
             </a>
           </p>
         {/if}

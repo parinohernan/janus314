@@ -4,6 +4,7 @@ const DBManager = require('../utils/DBManager');
 const initializeModels = require('../utils/modelInitializer');
 const { ensureCostoHistorialSchema } = require('../utils/costoHistorial');
 const { attachArticuloImagenes } = require('../utils/articuloImagenesSchema');
+const { ensureUnidadesPorBultoSchema } = require('../utils/unidadesPorBulto');
 
 function modelosDe(sequelize) {
   if (!sequelize) return null;
@@ -91,6 +92,7 @@ const getEmpresaConnection = async (req, res, next) => {
 
     const models = modelosDe(empresaDB);
     await ensureCostoHistorialSchema(empresaDB);
+    await ensureUnidadesPorBultoSchema(empresaDB);
     await attachArticuloImagenes(empresaDB, models);
 
     if (!models) {

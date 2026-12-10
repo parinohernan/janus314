@@ -7,9 +7,18 @@ const DBManager = require('../utils/DBManager');
 const initializeModels = require('../utils/modelInitializer');
 const { attachPortalModels } = require('../utils/portalSchema');
 const { verifyPin } = require('../utils/portalPin');
-const { contextoPreciosPortal, preciosDeArticulo, nivelStock } = require('../utils/portalPrecios');
+const { contextoPreciosPortal, preciosDeArticulo, nivelStock, redondear2 } = require('../utils/portalPrecios');
+const { puedeAccederErp } = require('../utils/permisos');
 const portalPedidoService = require('../services/portalPedido.service');
-const { urlsPrincipalesPorCodigos, galeriaPorCodigos } = require('../utils/articuloImagenesSchema');
+const { urlsPrincipalesPorCodigos, galeriaPorCodigos, attachArticuloImagenes } = require('../utils/articuloImagenesSchema');
+const { normalizarUnidadesPorBulto } = require('../utils/unidadesPorBulto');
+const { articulosFolderFromEmpresaId } = require('../utils/cloudinaryArticulosFolder');
+const {
+  isArticulosCloudinaryConfigured,
+  uploadArticuloImagen,
+  destroyArticuloImagen
+} = require('../utils/cloudinaryArticulos');
+const articuloImagenController = require('./articuloImagen.controller');
 
 const DUMMY_HASH = bcrypt.hashSync('__janus314-portal-dummy__', 12);
 
@@ -75,9 +84,9 @@ function tokenCliente(empresa, clienteCodigo) {
   );
 }
 
-function tokenVendedor(empresa, vendedorCodigo, clienteCodigo) {
+function tokenStaff(empresa, vendedorCodigo, clienteCodigo, tipo) {
   const payload = {
-    tipo: 'vendedor_portal',
+    tipo: tipo === 'admin_portal' ? 'admin_portal' : 'vendedor_portal',
     empresaId: empresa.id,
     vendedorCodigo,
     slug: empresa.portal_slug
@@ -86,9 +95,24 @@ function tokenVendedor(empresa, vendedorCodigo, clienteCodigo) {
   return jwt.sign(payload, requireJwtSecret(), { expiresIn: '12h' });
 }
 
+function tokenVendedor(empresa, vendedorCodigo, clienteCodigo) {
+  return tokenStaff(empresa, vendedorCodigo, clienteCodigo, 'vendedor_portal');
+}
+
+function tokenAdmin(empresa, vendedorCodigo, clienteCodigo) {
+  return tokenStaff(empresa, vendedorCodigo, clienteCodigo, 'admin_portal');
+}
+
+function rolPortal(req) {
+  if (req.portalAdmin) return 'admin';
+  if (req.portalVendedor) return 'vendedor';
+  return 'cliente';
+}
+
 exports.infoEmpresa = async (req, res) => {
   try {
-    const slug = String(req.params.slug || '').trim().toLowerCase();
+    let slug = String(req.params.slug || '').trim().toLowerCase();
+    if (slug.endsWith('-2') && slug.length > 2) slug = slug.slice(0, -2);
     const empresa = await Empresa.findOne({ where: { portal_slug: slug, estado: 'activo' } });
     if (!empresa) {
       return res.status(404).json({ success: false, error: 'Empresa no encontrada' });
@@ -214,6 +238,118 @@ exports.loginVendedor = async (req, res) => {
   }
 };
 
+exports.loginAdmin = async (req, res) => {
+  try {
+    const slug = String(req.body.slug || '').trim().toLowerCase();
+    const vendedorCodigo = String(req.body.vendedorCodigo || req.body.codigo || '').trim();
+    const password = String(req.body.password || req.body.clave || '').trim();
+
+    if (!slug || !vendedorCodigo || !password) {
+      return res.status(400).json({ success: false, error: 'Completá código y contraseña' });
+    }
+
+    const empresa = await Empresa.findOne({ where: { portal_slug: slug, estado: 'activo' } });
+    if (!empresa) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+
+    const sequelize = await DBManager.getConnectionWithConfig(empresa);
+    const [row] = await sequelize.query(
+      'SELECT * FROM t_vendedores WHERE codigo = ? LIMIT 1',
+      {
+        replacements: [vendedorCodigo],
+        type: QueryTypes.SELECT
+      }
+    );
+    const codigo = campo(row, 'Codigo', 'codigo');
+    const activo = Number(campo(row, 'Activo', 'activo'));
+    const clave = String(campo(row, 'Clave', 'clave') || '').trim();
+    const permisos = campo(row, 'Permisos', 'permisos');
+
+    if (!codigo || activo !== 1 || clave !== password) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+    if (!puedeAccederErp(permisos, codigo)) {
+      return res.status(403).json({ success: false, error: 'Este usuario no es administrador' });
+    }
+
+    const models = modelosDe(sequelize);
+    const datos = await models.DatosEmpresa.findOne();
+    const vendedor = {
+      codigo,
+      nombre: campo(row, 'Descripcion', 'descripcion') || codigo
+    };
+
+    return res.json({
+      success: true,
+      token: tokenAdmin(empresa, codigo, null),
+      rol: 'admin',
+      vendedor,
+      cliente: null,
+      empresa: payloadEmpresa(empresa, datos)
+    });
+  } catch (error) {
+    console.error('Error login admin portal:', error);
+    const status = error.status || 500;
+    return res.status(status).json({ success: false, error: error.message || 'Error al iniciar sesión' });
+  }
+};
+
+exports.loginEmpresa = async (req, res) => {
+  try {
+    const slug = String(req.body.slug || '').trim().toLowerCase();
+    const vendedorCodigo = String(req.body.vendedorCodigo || req.body.codigo || '').trim();
+    const password = String(req.body.password || req.body.clave || '').trim();
+
+    if (!slug || !vendedorCodigo || !password) {
+      return res.status(400).json({ success: false, error: 'Completá código y contraseña' });
+    }
+
+    const empresa = await Empresa.findOne({ where: { portal_slug: slug, estado: 'activo' } });
+    if (!empresa) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+
+    const sequelize = await DBManager.getConnectionWithConfig(empresa);
+    const [row] = await sequelize.query(
+      'SELECT * FROM t_vendedores WHERE codigo = ? LIMIT 1',
+      {
+        replacements: [vendedorCodigo],
+        type: QueryTypes.SELECT
+      }
+    );
+    const codigo = campo(row, 'Codigo', 'codigo');
+    const activo = Number(campo(row, 'Activo', 'activo'));
+    const clave = String(campo(row, 'Clave', 'clave') || '').trim();
+    const permisos = campo(row, 'Permisos', 'permisos');
+
+    if (!codigo || activo !== 1 || clave !== password) {
+      return res.status(401).json({ success: false, error: 'Credenciales inválidas' });
+    }
+
+    const esAdmin = puedeAccederErp(permisos, codigo);
+    const models = modelosDe(sequelize);
+    const datos = await models.DatosEmpresa.findOne();
+    const vendedor = {
+      codigo,
+      nombre: campo(row, 'Descripcion', 'descripcion') || codigo
+    };
+
+    return res.json({
+      success: true,
+      token: esAdmin ? tokenAdmin(empresa, codigo, null) : tokenVendedor(empresa, codigo, null),
+      rol: esAdmin ? 'admin' : 'vendedor',
+      vendedor,
+      cliente: null,
+      empresa: payloadEmpresa(empresa, datos)
+    });
+  } catch (error) {
+    console.error('Error login empresa portal:', error);
+    const status = error.status || 500;
+    return res.status(status).json({ success: false, error: error.message || 'Error al iniciar sesión' });
+  }
+};
+
 exports.me = async (req, res) => {
   try {
     const cliente = req.portalCliente?.codigo
@@ -223,7 +359,7 @@ exports.me = async (req, res) => {
     return res.json({
       success: true,
       data: {
-        rol: req.portalVendedor ? 'vendedor' : 'cliente',
+        rol: rolPortal(req),
         vendedor: req.portalVendedor || null,
         cliente: payloadCliente(cliente),
         empresa: payloadEmpresa(req.empresaData, datos)
@@ -293,10 +429,12 @@ exports.elegirCliente = async (req, res) => {
     }
 
     const datos = await req.models.DatosEmpresa.findOne();
+    const rol = req.portalAdmin ? 'admin' : 'vendedor';
+    const emitir = req.portalAdmin ? tokenAdmin : tokenVendedor;
     return res.json({
       success: true,
-      token: tokenVendedor(req.empresaData, req.portalVendedor.codigo, cliente.Codigo),
-      rol: 'vendedor',
+      token: emitir(req.empresaData, req.portalVendedor.codigo, cliente.Codigo),
+      rol,
       vendedor: req.portalVendedor,
       cliente: payloadCliente(cliente),
       empresa: payloadEmpresa(req.empresaData, datos)
@@ -339,7 +477,8 @@ exports.catalogo = async (req, res) => {
         'PorcentajeIVA1',
         'Existencia',
         'ExistenciaMinima',
-        'ExistenciaMaxima'
+        'ExistenciaMaxima',
+        'UnidadesPorBulto'
       ],
       order: [['Descripcion', 'ASC']],
       limit,
@@ -357,13 +496,19 @@ exports.catalogo = async (req, res) => {
         items: rows.map((a) => {
           const precios = preciosDeArticulo(a, ctx.lista, ctx.mostrarConIva);
           const fotos = galerias.get(a.Codigo) || [];
+          const n = parseInt(a.UnidadesPorBulto, 10);
+          const unidadesPorBulto = Number.isFinite(n) && n >= 1 ? n : null;
           return {
             codigo: a.Codigo,
             descripcion: a.Descripcion,
             unidad: a.UnidadVenta,
-            imagen: fotos[0] || null,
-            imagenes: fotos,
+            imagen: fotos[0]?.url || null,
+            imagenes: fotos.map((f) => f.url),
+            fotos,
             stock: nivelStock(a),
+            unidadesPorBulto,
+            precioBulto: precios.precio,
+            precioUnidad: unidadesPorBulto ? redondear2(precios.precio / unidadesPorBulto) : null,
             ...precios
           };
         }),
@@ -377,6 +522,163 @@ exports.catalogo = async (req, res) => {
   } catch (error) {
     console.error('Error catalogo portal:', error);
     return res.status(500).json({ success: false, error: 'Error al cargar el catálogo' });
+  }
+};
+
+exports.patchBulto = async (req, res) => {
+  try {
+    const codigo = decodeURIComponent(String(req.params.codigo || '')).trim();
+    if (!codigo) {
+      return res.status(400).json({ success: false, error: 'Falta el código de artículo' });
+    }
+    const crudo =
+      req.body && Object.prototype.hasOwnProperty.call(req.body, 'unidadesPorBulto')
+        ? req.body.unidadesPorBulto
+        : req.body?.unidades;
+    let n = normalizarUnidadesPorBulto(crudo);
+    if (n != null && n > 9999) {
+      return res.status(400).json({ success: false, error: 'La cantidad del bulto no puede superar 9999' });
+    }
+    const art = await req.models.Articulo.findByPk(codigo);
+    if (!art) {
+      return res.status(404).json({ success: false, error: 'Artículo no encontrado' });
+    }
+    art.UnidadesPorBulto = n;
+    await art.save({ fields: ['UnidadesPorBulto'] });
+    return res.json({
+      success: true,
+      data: { codigo: art.Codigo, unidadesPorBulto: n }
+    });
+  } catch (error) {
+    console.error('Error patchBulto portal:', error);
+    return res.status(500).json({ success: false, error: 'No se pudo guardar el bulto' });
+  }
+};
+
+function codigoArticuloParam(req) {
+  return decodeURIComponent(String(req.params.codigo || '')).trim();
+}
+
+async function fotosDelArticulo(ArticuloImagen, codigo) {
+  const rows = await ArticuloImagen.findAll({
+    where: { codigo_articulo: codigo },
+    order: [
+      ['es_principal', 'DESC'],
+      ['orden', 'ASC'],
+      ['id', 'ASC']
+    ]
+  });
+  return rows.map((row) => {
+    const json = row.toJSON ? row.toJSON() : row;
+    return {
+      id: json.id,
+      url: json.url,
+      esPrincipal: Number(json.es_principal) === 1
+    };
+  });
+}
+
+exports.subirImagen = async (req, res) => {
+  try {
+    if (!isArticulosCloudinaryConfigured()) {
+      return res.status(503).json({
+        success: false,
+        error: 'Falta configurar Cloudinary de artículos'
+      });
+    }
+    const codigo = codigoArticuloParam(req);
+    if (!codigo) {
+      return res.status(400).json({ success: false, error: 'Falta el código de artículo' });
+    }
+    const art = await req.models.Articulo.findByPk(codigo);
+    if (!art) {
+      return res.status(404).json({ success: false, error: 'Artículo no encontrado' });
+    }
+    if (!req.file?.buffer) {
+      return res.status(400).json({ success: false, error: 'No se envió ninguna imagen' });
+    }
+
+    const ArticuloImagen = await attachArticuloImagenes(req.db || req.dbConnection, req.models);
+    let cantidad = await ArticuloImagen.count({ where: { codigo_articulo: codigo } });
+    const max = articuloImagenController.MAX_IMAGENES || 8;
+
+    if (cantidad >= max) {
+      const principal = await ArticuloImagen.findOne({
+        where: { codigo_articulo: codigo, es_principal: 1 }
+      });
+      const aReemplazar =
+        principal ||
+        (await ArticuloImagen.findOne({
+          where: { codigo_articulo: codigo },
+          order: [['id', 'ASC']]
+        }));
+      if (aReemplazar) {
+        if (aReemplazar.public_id) {
+          try {
+            await destroyArticuloImagen(aReemplazar.public_id);
+          } catch (err) {
+            console.error('Cloudinary destroy imagen portal:', err.message || err);
+          }
+        }
+        await aReemplazar.destroy();
+        cantidad -= 1;
+      }
+    }
+
+    const folder = articulosFolderFromEmpresaId(req.empresaData?.id, codigo);
+    if (!folder) {
+      return res.status(401).json({ success: false, error: 'No se pudo determinar la carpeta de la empresa' });
+    }
+
+    const uploaded = await uploadArticuloImagen(req.file.buffer, folder);
+    await ArticuloImagen.update({ es_principal: 0 }, { where: { codigo_articulo: codigo } });
+    await ArticuloImagen.create({
+      codigo_articulo: codigo,
+      url: uploaded.secure_url,
+      public_id: uploaded.public_id,
+      orden: cantidad,
+      es_principal: 1
+    });
+
+    const fotos = await fotosDelArticulo(ArticuloImagen, codigo);
+    return res.status(201).json({
+      success: true,
+      data: {
+        codigo,
+        imagen: fotos[0]?.url || null,
+        imagenes: fotos.map((f) => f.url),
+        fotos
+      }
+    });
+  } catch (error) {
+    console.error('Error subirImagen portal:', error);
+    return res.status(500).json({ success: false, error: error.message || 'No se pudo subir la imagen' });
+  }
+};
+
+exports.eliminarImagen = async (req, res) => {
+  try {
+    req.params.id = codigoArticuloParam(req);
+    req.userData = { ...(req.userData || {}), empresaId: req.empresaData?.id };
+    const origJson = res.json.bind(res);
+    res.json = async (body) => {
+      if (!body?.success) return origJson(body);
+      const ArticuloImagen = await attachArticuloImagenes(req.db || req.dbConnection, req.models);
+      const fotos = await fotosDelArticulo(ArticuloImagen, req.params.id);
+      return origJson({
+        success: true,
+        data: {
+          codigo: req.params.id,
+          imagen: fotos[0]?.url || null,
+          imagenes: fotos.map((f) => f.url),
+          fotos
+        }
+      });
+    };
+    return articuloImagenController.eliminar(req, res);
+  } catch (error) {
+    console.error('Error eliminarImagen portal:', error);
+    return res.status(500).json({ success: false, error: 'No se pudo eliminar la imagen' });
   }
 };
 

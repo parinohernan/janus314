@@ -4,11 +4,15 @@
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
 	import { PortalClienteService } from '$lib/services/PortalClienteService';
+	import { baseSlug, esPortalEmpresa, rutaCliente, rutaEmpresa } from '$lib/portal/rutasPortal';
 	import ProductPlaceholder from '$lib/components/portal/ProductPlaceholder.svelte';
 	import PrecioPortal from '$lib/components/portal/PrecioPortal.svelte';
+	import BultoPortal from '$lib/components/portal/BultoPortal.svelte';
 	import { Minus, Plus, Trash2 } from 'lucide-svelte';
 
-	const slug = $derived($page.params.slug || '');
+	const ruta = $derived($page.params.slug || '');
+	const slug = $derived(baseSlug(ruta));
+	const prefix = $derived(esPortalEmpresa(ruta) ? rutaEmpresa(slug) : rutaCliente(slug));
 
 	type Linea = {
 		codigoArticulo: string;
@@ -21,6 +25,9 @@
 		ivaIncluido?: boolean;
 		subtotal?: number;
 		imagen?: string | null;
+		unidadesPorBulto?: number | null;
+		precioBulto?: number;
+		precioUnidad?: number | null;
 	};
 
 	let items = $state<Linea[]>([]);
@@ -38,7 +45,7 @@
 
 	onMount(async () => {
 		if (!$portalAuth || $portalAuth.slug !== slug) {
-			goto(`/${slug}`);
+			goto(prefix);
 			return;
 		}
 		await cargar();
@@ -103,6 +110,31 @@
 		}, 350);
 	}
 
+	const esAdmin = $derived($portalAuth?.rol === 'admin');
+
+	function redondear2(n: number) {
+		return Math.round(n * 100) / 100;
+	}
+
+	async function guardarBulto(linea: Linea, n: number | null) {
+		try {
+			await PortalClienteService.guardarBulto(linea.codigoArticulo, n);
+			const bulto = linea.precioBulto ?? linea.precio ?? linea.precioUnitario;
+			items = items.map((it) =>
+				it.codigoArticulo === linea.codigoArticulo
+					? {
+							...it,
+							unidadesPorBulto: n,
+							precioUnidad: n ? redondear2(bulto / n) : null
+						}
+					: it
+			);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'No se pudo guardar el bulto';
+			throw e;
+		}
+	}
+
 	function setCant(codigo: string, value: number) {
 		const n = Math.max(0, value);
 		items = items
@@ -160,7 +192,7 @@
 			{/if}
 			<p class="mt-3 text-sm text-white/60">Ya lo recibe la empresa. Podés armar uno nuevo cuando quieras.</p>
 			<a
-				href="/{slug}/catalogo"
+				href="{prefix}/catalogo"
 				class="mt-5 inline-block rounded-2xl bg-teal-400 px-5 py-3 font-semibold text-slate-950"
 			>
 				Seguir pidiendo
@@ -173,7 +205,7 @@
 	{:else if items.length === 0}
 		<div class="py-16 text-center">
 			<p class="text-white/60">Todavía no agregaste productos</p>
-			<a href="/{slug}/catalogo" class="mt-4 inline-block text-teal-300 underline">Ir al catálogo</a>
+			<a href="{prefix}/catalogo" class="mt-4 inline-block text-teal-300 underline">Ir al catálogo</a>
 		</div>
 	{:else}
 		{#if error}
@@ -194,6 +226,14 @@
 							precioSinIva={linea.precioSinIva ?? linea.precioUnitario}
 							precioConIva={linea.precioConIva ?? linea.precioUnitario}
 							ivaIncluido={linea.ivaIncluido ?? ivaIncluido}
+						/>
+						<BultoPortal
+							compacto
+							unidadesPorBulto={linea.unidadesPorBulto}
+							precioBulto={linea.precioBulto ?? linea.precio}
+							precioUnidad={linea.precioUnidad}
+							editable={esAdmin}
+							onguardar={(n) => guardarBulto(linea, n)}
 						/>
 						<div class="mt-2 flex items-center gap-2">
 							<button

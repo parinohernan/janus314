@@ -29,10 +29,9 @@
 	<p class="{compacto ? 'text-base' : 'text-lg'} font-bold text-teal-300">
 		${fmt(principal)}
 	</p>
-	<p class="text-[11px] leading-tight text-white/55">
-		{ivaIncluido ? 'IVA incluido' : 'sin IVA'}
-		{#if secundario > 0 && Math.abs(secundario - principal) > 0.009}
-			· {etiquetaSec} ${fmt(secundario)}
-		{/if}
-	</p>
+	{#if secundario > 0 && Math.abs(secundario - principal) > 0.009}
+		<p class="text-[11px] leading-tight text-white/55">
+			{etiquetaSec} ${fmt(secundario)}
+		</p>
+	{/if}
 </div>

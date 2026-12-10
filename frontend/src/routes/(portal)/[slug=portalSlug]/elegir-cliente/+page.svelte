@@ -4,9 +4,12 @@
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
 	import { PortalClienteService } from '$lib/services/PortalClienteService';
+	import { baseSlug, rutaEmpresa } from '$lib/portal/rutasPortal';
 	import { Search } from 'lucide-svelte';
 
-	const slug = $derived($page.params.slug || '');
+	const ruta = $derived($page.params.slug || '');
+	const slug = $derived(baseSlug(ruta));
+	const prefix = $derived(rutaEmpresa(slug));
 
 	type ClienteRow = {
 		codigo: string;
@@ -25,11 +28,11 @@
 
 	onMount(async () => {
 		if (!$portalAuth || $portalAuth.slug !== slug) {
-			goto(`/${slug}`);
+			goto(prefix);
 			return;
 		}
-		if ($portalAuth.rol !== 'vendedor') {
-			goto(`/${slug}/catalogo`);
+		if ($portalAuth.rol !== 'vendedor' && $portalAuth.rol !== 'admin') {
+			goto(`${prefix}/catalogo`);
 			return;
 		}
 		await cargar();
@@ -58,7 +61,7 @@
 		error = '';
 		try {
 			await PortalClienteService.elegirCliente(cliente.codigo);
-			goto(`/${slug}/catalogo`);
+			goto(`${prefix}/catalogo`);
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'No se pudo elegir el cliente';
 		} finally {

@@ -12,6 +12,7 @@ const {
 } = require('../utils/actualizarPreciosStock');
 const { analizarCatalogoCsv } = require('../utils/importarCatalogoCsv');
 const { formatearFecha } = require('../utils/formatters');
+const { normalizarUnidadesPorBulto } = require('../utils/unidadesPorBulto');
 
 // Configurar multer
 const storage = multer.diskStorage({
@@ -433,6 +434,7 @@ exports.createArticulo = async (req, res) => {
     }
 
     const articuloData = { ...ARTICULO_CREATE_DEFAULTS, ...req.body };
+    articuloData.UnidadesPorBulto = normalizarUnidadesPorBulto(articuloData.UnidadesPorBulto);
 
     // Convertir cadenas vacías a NULL para campos que son claves foráneas
     if (articuloData.ProveedorCodigo === "") {
@@ -504,6 +506,7 @@ exports.updateArticulo = async (req, res) => {
     }
 
     const articuloData = mergeArticuloUpdateDefaults(req.body);
+    articuloData.UnidadesPorBulto = normalizarUnidadesPorBulto(articuloData.UnidadesPorBulto);
     delete articuloData.FechaActualizacionCosto;
     const costoAnterior = articulo.PrecioCosto;
     const existenciaAnterior = articulo.Existencia;

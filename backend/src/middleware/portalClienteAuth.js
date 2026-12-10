@@ -6,6 +6,8 @@ const DBManager = require('../utils/DBManager');
 const initializeModels = require('../utils/modelInitializer');
 const { attachPortalModels } = require('../utils/portalSchema');
 const { attachArticuloImagenes } = require('../utils/articuloImagenesSchema');
+const { ensureUnidadesPorBultoSchema } = require('../utils/unidadesPorBulto');
+const { puedeAccederErp } = require('../utils/permisos');
 const backupMaintenance = require('../utils/backupMaintenance');
 
 function modelosDe(sequelize) {
@@ -46,6 +48,7 @@ async function abrirEmpresa(decoded, res) {
   const empresaDB = await DBManager.getConnectionWithConfig(empresaData);
   const models = modelosDe(empresaDB);
   await attachPortalModels(empresaDB, models);
+  await ensureUnidadesPorBultoSchema(empresaDB);
   await attachArticuloImagenes(empresaDB, models);
   return { empresaData, empresaDB, models };
 }
@@ -78,10 +81,11 @@ async function authCliente(decoded, req, res, next) {
     slug: ctx.empresaData.portal_slug
   };
   req.portalVendedor = null;
+  req.portalAdmin = false;
   return next();
 }
 
-async function authVendedor(decoded, req, res, next) {
+async function authVendedor(decoded, req, res, next, { requireAdmin } = {}) {
   if (!decoded.empresaId || !decoded.vendedorCodigo) {
     return res.status(403).json({ success: false, error: 'Token de vendedor inválido' });
   }
@@ -98,8 +102,13 @@ async function authVendedor(decoded, req, res, next) {
   );
   const codigo = campo(row, 'Codigo', 'codigo');
   const activo = Number(campo(row, 'Activo', 'activo'));
+  const permisos = campo(row, 'Permisos', 'permisos');
   if (!codigo || activo !== 1) {
     return res.status(401).json({ success: false, error: 'Vendedor inactivo o inexistente' });
+  }
+  const esAdmin = puedeAccederErp(permisos, codigo);
+  if (requireAdmin && !esAdmin) {
+    return res.status(403).json({ success: false, error: 'Se requiere un administrador' });
   }
 
   req.db = ctx.empresaDB;
@@ -110,6 +119,7 @@ async function authVendedor(decoded, req, res, next) {
     codigo,
     nombre: campo(row, 'Descripcion', 'descripcion') || codigo
   };
+  req.portalAdmin = !!requireAdmin;
   req.portalCliente = {
     codigo: decoded.clienteCodigo || null,
     slug: ctx.empresaData.portal_slug
@@ -130,8 +140,11 @@ async function portalClienteAuth(req, res, next) {
     }
 
     const decoded = jwt.verify(parts[1], process.env.JWT_SECRET);
+    if (decoded.tipo === 'admin_portal') {
+      return authVendedor(decoded, req, res, next, { requireAdmin: true });
+    }
     if (decoded.tipo === 'vendedor_portal') {
-      return authVendedor(decoded, req, res, next);
+      return authVendedor(decoded, req, res, next, { requireAdmin: false });
     }
     if (decoded.tipo !== 'cliente') {
       return res.status(403).json({ success: false, error: 'Token de portal inválido' });
@@ -156,5 +169,21 @@ function requireClientePortal(req, res, next) {
   return next();
 }
 
+function requireVendedorPortal(req, res, next) {
+  if (!req.portalVendedor?.codigo) {
+    return res.status(403).json({ success: false, error: 'Solo el vendedor puede hacer esto' });
+  }
+  return next();
+}
+
+function requirePortalAdmin(req, res, next) {
+  if (!req.portalAdmin || !req.portalVendedor?.codigo) {
+    return res.status(403).json({ success: false, error: 'Solo un administrador puede hacer esto' });
+  }
+  return next();
+}
+
 module.exports = portalClienteAuth;
 module.exports.requireClientePortal = requireClientePortal;
+module.exports.requireVendedorPortal = requireVendedorPortal;
+module.exports.requirePortalAdmin = requirePortalAdmin;

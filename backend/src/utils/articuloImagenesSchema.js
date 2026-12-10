@@ -111,7 +111,11 @@ async function galeriaPorCodigos(models, codigos) {
   for (const row of rows) {
     const codigo = row.codigo_articulo;
     if (!map.has(codigo)) map.set(codigo, []);
-    map.get(codigo).push(row.url);
+    map.get(codigo).push({
+      id: row.id,
+      url: row.url,
+      esPrincipal: Number(row.es_principal) === 1
+    });
   }
   return map;
 }

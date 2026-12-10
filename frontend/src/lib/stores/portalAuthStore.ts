@@ -4,7 +4,7 @@ import { browser } from '$app/environment';
 const TOKEN_KEY = 'portalToken';
 const SESSION_KEY = 'portalSession';
 
-export type PortalRol = 'cliente' | 'vendedor';
+export type PortalRol = 'cliente' | 'vendedor' | 'admin';
 
 export type PortalPersona = { codigo: string; nombre: string };
 
@@ -25,7 +25,8 @@ function loadSession(): PortalSession | null {
 		if (!raw || !token) return null;
 		const parsed = JSON.parse(raw) as PortalSession;
 		if (!parsed?.slug) return null;
-		const rol: PortalRol = parsed.rol === 'vendedor' ? 'vendedor' : 'cliente';
+		const rol: PortalRol =
+			parsed.rol === 'admin' ? 'admin' : parsed.rol === 'vendedor' ? 'vendedor' : 'cliente';
 		if (rol === 'cliente' && !parsed?.cliente?.codigo) return null;
 		return {
 			...parsed,

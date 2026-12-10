@@ -16,6 +16,7 @@ export interface Articulo {
 	ProveedorCodigo?: string;
 	RubroCodigo?: string;
 	Activo: number;
+	UnidadesPorBulto?: number | null;
 	Lista1?: number;
 	Lista2?: number;
 	Lista3?: number;

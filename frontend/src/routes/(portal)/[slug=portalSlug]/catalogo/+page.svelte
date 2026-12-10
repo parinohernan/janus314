@@ -4,13 +4,17 @@
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
 	import { PortalClienteService } from '$lib/services/PortalClienteService';
+	import { baseSlug, esPortalEmpresa, rutaCliente, rutaEmpresa } from '$lib/portal/rutasPortal';
 	import ProductPlaceholder from '$lib/components/portal/ProductPlaceholder.svelte';
 	import PrecioPortal from '$lib/components/portal/PrecioPortal.svelte';
+	import BultoPortal from '$lib/components/portal/BultoPortal.svelte';
 	import StockBateria from '$lib/components/portal/StockBateria.svelte';
 	import GaleriaProducto from '$lib/components/portal/GaleriaProducto.svelte';
-	import { Minus, Plus, Search } from 'lucide-svelte';
+	import { Camera, Minus, Plus, Search } from 'lucide-svelte';
 
-	const slug = $derived($page.params.slug || '');
+	const ruta = $derived($page.params.slug || '');
+	const slug = $derived(baseSlug(ruta));
+	const prefix = $derived(esPortalEmpresa(ruta) ? rutaEmpresa(slug) : rutaCliente(slug));
 
 	type ItemCat = {
 		codigo: string;
@@ -21,8 +25,12 @@
 		ivaIncluido: boolean;
 		imagen: string | null;
 		imagenes?: string[];
+		fotos?: { id: number; url: string; esPrincipal?: boolean }[];
 		stock?: 'empty' | 'low' | 'medium' | 'high';
 		unidad?: string;
+		unidadesPorBulto?: number | null;
+		precioBulto?: number;
+		precioUnidad?: number | null;
 	};
 
 	let search = $state('');
@@ -32,13 +40,21 @@
 	let cantidades = $state<Record<string, number>>({});
 	let guardando = $state(false);
 	let mostrarBienvenida = $state(false);
-	let galeria = $state<{ nombre: string; imagenes: string[] } | null>(null);
+	let galeria = $state<{
+		codigo: string;
+		nombre: string;
+		imagenes: string[];
+		fotos: { id: number; url: string }[];
+	} | null>(null);
+	let subiendoFoto = $state(false);
+	let inputFoto: HTMLInputElement | undefined;
+	let codigoFoto = $state('');
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 	onMount(async () => {
 		if (!$portalAuth || $portalAuth.slug !== slug) {
-			goto(`/${slug}`);
+			goto(prefix);
 			return;
 		}
 		if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('portalWelcomePedido') === '1') {
@@ -97,14 +113,73 @@
 	}
 
 	function fotosDe(prod: ItemCat) {
+		if (prod.fotos?.length) return prod.fotos.map((f) => f.url);
 		if (prod.imagenes && prod.imagenes.length) return prod.imagenes;
 		return prod.imagen ? [prod.imagen] : [];
 	}
 
 	function abrirGaleria(prod: ItemCat) {
-		const fotos = fotosDe(prod);
-		if (!fotos.length) return;
-		galeria = { nombre: prod.descripcion, imagenes: fotos };
+		const urls = fotosDe(prod);
+		if (!urls.length && $portalAuth?.rol !== 'admin') return;
+		galeria = {
+			codigo: prod.codigo,
+			nombre: prod.descripcion,
+			imagenes: urls,
+			fotos: prod.fotos || []
+		};
+	}
+
+	function aplicarFotos(
+		codigo: string,
+		data: { imagen?: string | null; imagenes?: string[]; fotos?: ItemCat['fotos'] }
+	) {
+		const fotos = data.fotos || [];
+		const imagenes = data.imagenes || fotos.map((f) => f.url);
+		const imagen = data.imagen ?? imagenes[0] ?? null;
+		items = items.map((it) =>
+			it.codigo === codigo ? { ...it, imagen, imagenes, fotos } : it
+		);
+		if (galeria?.codigo === codigo) {
+			galeria = { ...galeria, imagenes, fotos: fotos || [] };
+		}
+	}
+
+	async function subirFoto(codigo: string, archivo: File) {
+		subiendoFoto = true;
+		error = '';
+		try {
+			const data = await PortalClienteService.subirImagenArticulo(codigo, archivo);
+			aplicarFotos(codigo, data.data);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'No se pudo subir la imagen';
+		} finally {
+			subiendoFoto = false;
+		}
+	}
+
+	async function quitarFoto(codigo: string, imagenId: number) {
+		subiendoFoto = true;
+		error = '';
+		try {
+			const data = await PortalClienteService.eliminarImagenArticulo(codigo, imagenId);
+			aplicarFotos(codigo, data.data);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'No se pudo quitar la imagen';
+		} finally {
+			subiendoFoto = false;
+		}
+	}
+
+	function pedirFoto(codigo: string) {
+		codigoFoto = codigo;
+		inputFoto?.click();
+	}
+
+	function onInputFoto(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (file && codigoFoto) subirFoto(codigoFoto, file);
 	}
 
 	function setCant(codigo: string, value: number) {
@@ -115,6 +190,30 @@
 
 	const totalUnidades = $derived(Object.values(cantidades).reduce((a, b) => a + (b > 0 ? b : 0), 0));
 	const totalProductos = $derived(Object.values(cantidades).filter((c) => c > 0).length);
+	const esAdmin = $derived($portalAuth?.rol === 'admin');
+
+	function redondear2(n: number) {
+		return Math.round(n * 100) / 100;
+	}
+
+	async function guardarBulto(prod: ItemCat, n: number | null) {
+		try {
+			await PortalClienteService.guardarBulto(prod.codigo, n);
+			const bulto = prod.precioBulto ?? prod.precio;
+			items = items.map((it) =>
+				it.codigo === prod.codigo
+					? {
+							...it,
+							unidadesPorBulto: n,
+							precioUnidad: n ? redondear2(bulto / n) : null
+						}
+					: it
+			);
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'No se pudo guardar el bulto';
+			throw e;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -153,13 +252,23 @@
 							type="button"
 							class="block h-full w-full"
 							onclick={() => abrirGaleria(prod)}
-							disabled={fotosDe(prod).length === 0}
+							disabled={fotosDe(prod).length === 0 && !esAdmin}
 						>
 							<ProductPlaceholder nombre={prod.descripcion} imagen={prod.imagen} />
 						</button>
 						<div class="pointer-events-none absolute right-2 top-2">
 							<StockBateria nivel={prod.stock ?? 'empty'} />
 						</div>
+						{#if esAdmin}
+							<button
+								type="button"
+								class="absolute bottom-2 right-2 z-10 rounded-full bg-teal-400 p-2 text-slate-950 shadow"
+								onclick={() => pedirFoto(prod.codigo)}
+								aria-label="Cargar foto"
+							>
+								<Camera size={16} />
+							</button>
+						{/if}
 						{#if fotosDe(prod).length > 1}
 							<span
 								class="pointer-events-none absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white"
@@ -175,6 +284,13 @@
 							precioSinIva={prod.precioSinIva}
 							precioConIva={prod.precioConIva}
 							ivaIncluido={prod.ivaIncluido}
+						/>
+						<BultoPortal
+							unidadesPorBulto={prod.unidadesPorBulto}
+							precioBulto={prod.precioBulto ?? prod.precio}
+							precioUnidad={prod.precioUnidad}
+							editable={esAdmin}
+							onguardar={(n) => guardarBulto(prod, n)}
 						/>
 						<div class="flex items-center justify-between rounded-full bg-slate-900 p-1">
 							<button
@@ -202,7 +318,7 @@
 	{/if}
 
 	<a
-		href="/{slug}/pedido"
+		href="{prefix}/pedido"
 		class="fixed bottom-[4.75rem] left-1/2 z-20 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center justify-between rounded-2xl bg-teal-400 px-4 py-3 font-semibold text-slate-950 shadow-lg shadow-teal-900/40"
 	>
 		<span>Ver pedido</span>
@@ -213,11 +329,24 @@
 	</a>
 </div>
 
+<input
+	bind:this={inputFoto}
+	type="file"
+	accept="image/jpeg,image/png,image/webp"
+	class="hidden"
+	onchange={onInputFoto}
+/>
+
 {#if galeria}
 	<GaleriaProducto
 		nombre={galeria.nombre}
 		imagenes={galeria.imagenes}
+		fotos={galeria.fotos}
+		editable={esAdmin}
+		subiendo={subiendoFoto}
 		oncerrar={() => (galeria = null)}
+		onsubir={(archivo) => subirFoto(galeria.codigo, archivo)}
+		oneliminar={(id) => quitarFoto(galeria.codigo, id)}
 	/>
 {/if}
 
@@ -231,7 +360,7 @@
 			</p>
 			<div class="mt-6 flex flex-col gap-2">
 				<a
-					href="/{slug}/pedido"
+					href="{prefix}/pedido"
 					class="rounded-2xl bg-teal-400 py-3 font-semibold text-slate-950"
 					onclick={() => (mostrarBienvenida = false)}
 				>

@@ -18,7 +18,7 @@ function sessionFromLogin(data: any): PortalSession {
 	return {
 		token: data.token,
 		slug: data.empresa.slug,
-		rol: data.rol === 'vendedor' ? 'vendedor' : 'cliente',
+		rol: data.rol === 'admin' ? 'admin' : data.rol === 'vendedor' ? 'vendedor' : 'cliente',
 		cliente: data.cliente || null,
 		vendedor: data.vendedor || null,
 		empresa: data.empresa
@@ -56,6 +56,30 @@ export class PortalClienteService {
 		return session;
 	}
 
+	static async loginAdmin(slug: string, vendedorCodigo: string, password: string): Promise<PortalSession> {
+		const res = await fetch(apiUrl('/portal/auth/login-admin'), {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+			body: JSON.stringify({ slug, vendedorCodigo, password })
+		});
+		const data = await parseJson(res);
+		const session = sessionFromLogin(data);
+		portalAuth.setSession(session);
+		return session;
+	}
+
+	static async loginEmpresa(slug: string, vendedorCodigo: string, password: string): Promise<PortalSession> {
+		const res = await fetch(apiUrl('/portal/auth/login-empresa'), {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+			body: JSON.stringify({ slug, vendedorCodigo, password })
+		});
+		const data = await parseJson(res);
+		const session = sessionFromLogin(data);
+		portalAuth.setSession(session);
+		return session;
+	}
+
 	static async authed(path: string, options: RequestInit & { params?: Record<string, string | number> } = {}) {
 		const token = browser ? localStorage.getItem('portalToken') : null;
 		if (!token) throw new Error('Sesión expirada');
@@ -66,12 +90,13 @@ export class PortalClienteService {
 			url += `?${q.toString()}`;
 		}
 		const { params: _p, ...rest } = options;
+		const esForm = typeof FormData !== 'undefined' && rest.body instanceof FormData;
 		const res = await fetch(url, {
 			...rest,
 			headers: {
 				Accept: 'application/json',
 				Authorization: `Bearer ${token}`,
-				...(rest.body ? { 'Content-Type': 'application/json' } : {}),
+				...(rest.body && !esForm ? { 'Content-Type': 'application/json' } : {}),
 				...(rest.headers || {})
 			}
 		});
@@ -119,5 +144,27 @@ export class PortalClienteService {
 
 	static enviarPedido() {
 		return this.authed('/portal/pedido/enviar', { method: 'POST' });
+	}
+
+	static guardarBulto(codigo: string, unidadesPorBulto: number | null) {
+		return this.authed(`/portal/articulos/${encodeURIComponent(codigo)}/bulto`, {
+			method: 'PATCH',
+			body: JSON.stringify({ unidadesPorBulto })
+		});
+	}
+
+	static subirImagenArticulo(codigo: string, archivo: File) {
+		const form = new FormData();
+		form.append('imagen', archivo);
+		return this.authed(`/portal/articulos/${encodeURIComponent(codigo)}/imagenes`, {
+			method: 'POST',
+			body: form
+		});
+	}
+
+	static eliminarImagenArticulo(codigo: string, imagenId: number) {
+		return this.authed(`/portal/articulos/${encodeURIComponent(codigo)}/imagenes/${imagenId}`, {
+			method: 'DELETE'
+		});
 	}
 }

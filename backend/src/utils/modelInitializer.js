@@ -214,6 +214,10 @@ const initializeModels = (sequelize) => {
     UV_OrdenDeEntrega: {
       type: DataTypes.CHAR(3),
       allowNull: true
+    },
+    UnidadesPorBulto: {
+      type: DataTypes.INTEGER,
+      allowNull: true
     }
   }, {
     tableName: 't_articulos',

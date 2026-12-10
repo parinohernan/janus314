@@ -3,13 +3,16 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { portalAuth } from '$lib/stores/portalAuthStore';
+	import { baseSlug, esPortalEmpresa, rutaCliente, rutaEmpresa } from '$lib/portal/rutasPortal';
 	import { Construction } from 'lucide-svelte';
 
-	const slug = $derived($page.params.slug || '');
+	const ruta = $derived($page.params.slug || '');
+	const slug = $derived(baseSlug(ruta));
+	const prefix = $derived(esPortalEmpresa(ruta) ? rutaEmpresa(slug) : rutaCliente(slug));
 
 	onMount(() => {
 		if (!$portalAuth || $portalAuth.slug !== slug) {
-			goto(`/${slug}`);
+			goto(prefix);
 		}
 	});
 </script>
@@ -28,7 +31,7 @@
 		Pronto vas a poder ver acá los pedidos que ya enviaste. Mientras tanto seguí armando el pedido actual desde el catálogo.
 	</p>
 	<a
-		href="/{slug}/catalogo"
+		href="{prefix}/catalogo"
 		class="mt-8 rounded-2xl bg-teal-400 px-6 py-3 font-semibold text-slate-950"
 	>
 		Volver al catálogo

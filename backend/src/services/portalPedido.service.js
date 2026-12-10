@@ -74,8 +74,18 @@ async function serializarPedido(pedido, models) {
   const artMap = new Map(articulos.map((a) => [a.Codigo, a]));
   const imagenes = await urlsPrincipalesPorCodigos(models, codigos);
   const items = base.items.map((item) => {
-    const extra = enriquecerItem(item, artMap.get(item.codigoArticulo), ctx.mostrarConIva, ctx.lista);
-    return { ...item, ...extra, imagen: imagenes.get(item.codigoArticulo) || null };
+    const art = artMap.get(item.codigoArticulo);
+    const extra = enriquecerItem(item, art, ctx.mostrarConIva, ctx.lista);
+    const n = parseInt(art?.UnidadesPorBulto, 10);
+    const unidadesPorBulto = Number.isFinite(n) && n >= 1 ? n : null;
+    return {
+      ...item,
+      ...extra,
+      imagen: imagenes.get(item.codigoArticulo) || null,
+      unidadesPorBulto,
+      precioBulto: extra.precio,
+      precioUnidad: unidadesPorBulto ? redondear2(extra.precio / unidadesPorBulto) : null
+    };
   });
   const importeTotalSinIva = redondear2(
     items.reduce((acc, it) => acc + Number(it.cantidad) * Number(it.precioSinIva || 0), 0)
