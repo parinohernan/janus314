@@ -3,6 +3,7 @@ const {
   formatDate,
   formatFactura,
   rotuloMes,
+  textoColumnaProveedor,
   validarPedidoDinamicas,
   armarLibroDinamicas,
 } = require("../services/informeDinamicas.service");
@@ -31,6 +32,13 @@ describe("rotuloMes", () => {
   });
 });
 
+describe("textoColumnaProveedor", () => {
+  it("mantiene GRUPO FAMILIA para LF y usa la descripción del resto", () => {
+    expect(textoColumnaProveedor("LF", "LA FAMILIA")).toBe("GRUPO FAMILIA");
+    expect(textoColumnaProveedor("ACME", "Acme S.A.")).toBe("Acme S.A.");
+  });
+});
+
 describe("validarPedidoDinamicas", () => {
   const pedido = {
     fechaDesde: "2026-10-01",
@@ -41,8 +49,10 @@ describe("validarPedidoDinamicas", () => {
     ],
   };
 
-  it("acepta dos grupos distintos", () => {
-    expect(validarPedidoDinamicas(pedido).ok).toBe(true);
+  it("acepta dos grupos distintos y toma LF si no eligen proveedor", () => {
+    const resultado = validarPedidoDinamicas(pedido);
+    expect(resultado.ok).toBe(true);
+    expect(resultado.pedido.proveedor).toBe("LF");
   });
 
   it("rechaza un producto en los dos grupos", () => {

@@ -12,7 +12,7 @@
   import { FileSpreadsheet } from 'lucide-svelte';
 
   const PAGE_PATH = '/ventas/informes/dinamicas';
-  const PROVEEDOR = 'LF';
+  const PROVEEDOR_INICIAL = 'LF';
   const SUCURSAL = '0003';
 
   const CODIGOS_NOSOTRAS = [
@@ -31,6 +31,11 @@
     descripcion: string;
   }
 
+  interface ProveedorOpcion {
+    codigo: string;
+    descripcion: string;
+  }
+
   const periodoInicial = rangoFecha('mes_actual');
   let fechaDesde = $state(periodoInicial.desde);
   let fechaHasta = $state(periodoInicial.hasta);
@@ -38,6 +43,9 @@
   let nombre2 = $state('Calipso');
   let codigos1 = $state<string[]>([...CODIGOS_NOSOTRAS]);
   let codigos2 = $state<string[]>([...CODIGOS_CALIPSO]);
+  let proveedorCodigo = $state(PROVEEDOR_INICIAL);
+  let proveedorAplicado = PROVEEDOR_INICIAL;
+  let proveedores = $state<ProveedorOpcion[]>([]);
   let articulos = $state<ArticuloFila[]>([]);
   let busqueda = $state('');
   let cargandoArticulos = $state(true);
@@ -53,7 +61,7 @@
         extras.push({
           codigoProveedor: codigo,
           codigo: '',
-          descripcion: 'No está en el catálogo de LF'
+          descripcion: 'No está en el catálogo de este proveedor'
         });
       }
     }
@@ -77,11 +85,59 @@
     if (activo) codigos1 = codigos1.filter((item) => item !== codigo);
   }
 
+  function borrarGrupo(grupo: 1 | 2) {
+    if (grupo === 1) codigos1 = [];
+    else codigos2 = [];
+  }
+
+  function aplicarProveedor(codigo: string) {
+    if (codigo === 'LF') {
+      nombre1 = 'Nosotras';
+      nombre2 = 'Calipso';
+      codigos1 = [...CODIGOS_NOSOTRAS];
+      codigos2 = [...CODIGOS_CALIPSO];
+      return;
+    }
+    codigos1 = [];
+    codigos2 = [];
+  }
+
+  function cambiarProveedor() {
+    if (proveedorCodigo === proveedorAplicado) return;
+    proveedorAplicado = proveedorCodigo;
+    aplicarProveedor(proveedorCodigo);
+    cargarArticulos();
+  }
+
+  async function cargarProveedores() {
+    try {
+      const params = new URLSearchParams({
+        limit: '1000',
+        activo: 'todos',
+        field: 'Descripcion',
+        order: 'ASC'
+      });
+      const response = await fetchWithAuth(`/proveedores?${params}`);
+      if (!response.ok) throw new Error('No se pudieron cargar los proveedores');
+      const result = await response.json();
+      const items = (result.items || []) as Array<{ Codigo?: string; Descripcion?: string }>;
+      proveedores = items
+        .map((item) => ({
+          codigo: String(item.Codigo || '').trim(),
+          descripcion: String(item.Descripcion || '').trim()
+        }))
+        .filter((item) => item.codigo)
+        .sort((a, b) => a.descripcion.localeCompare(b.descripcion, 'es'));
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'No se pudieron cargar los proveedores';
+    }
+  }
+
   async function cargarArticulos() {
     try {
       cargandoArticulos = true;
       const params = new URLSearchParams({
-        proveedor: PROVEEDOR,
+        proveedor: proveedorCodigo,
         limit: '1000',
         activo: '-1',
         field: 'Descripcion',
@@ -110,6 +166,7 @@
       articulos = filasCargadas;
     } catch (err) {
       error = err instanceof Error ? err.message : 'No se pudieron cargar los artículos';
+      articulos = [];
     } finally {
       cargandoArticulos = false;
     }
@@ -147,6 +204,7 @@
         body: JSON.stringify({
           fechaDesde: aISOFecha(fechaDesde),
           fechaHasta: aISOFecha(fechaHasta),
+          proveedorCodigo,
           grupos: [
             { nombre: nombreGrupo1, codigosProveedor: codigos1 },
             { nombre: nombreGrupo2, codigosProveedor: codigos2 }
@@ -178,6 +236,7 @@
         fechaHasta?: string;
         nombre1?: string;
         nombre2?: string;
+        proveedorCodigo?: string;
         codigos1?: string[];
         codigos2?: string[];
       } | undefined;
@@ -185,9 +244,14 @@
       fechaHasta = deISOFecha(saved?.fechaHasta ?? '', fechaHasta) ?? fechaHasta;
       if (saved?.nombre1) nombre1 = saved.nombre1;
       if (saved?.nombre2) nombre2 = saved.nombre2;
+      if (saved?.proveedorCodigo) {
+        proveedorCodigo = saved.proveedorCodigo;
+        proveedorAplicado = saved.proveedorCodigo;
+      }
       if (Array.isArray(saved?.codigos1)) codigos1 = saved.codigos1;
       if (Array.isArray(saved?.codigos2)) codigos2 = saved.codigos2;
     }
+    cargarProveedores();
     cargarArticulos();
   });
 
@@ -201,6 +265,7 @@
           fechaHasta: aISOFecha(fechaHasta),
           nombre1,
           nombre2,
+          proveedorCodigo,
           codigos1,
           codigos2
         }
@@ -214,7 +279,7 @@
     <div>
       <h1 class="text-2xl font-bold text-gray-900">Dinámicas</h1>
       <p class="mt-1 text-gray-600">
-        Proveedor {PROVEEDOR}, sucursal {SUCURSAL}. Una hoja por grupo y una hoja general.
+        Sucursal {SUCURSAL}. Una hoja por grupo y una hoja general.
       </p>
     </div>
     <Button variant="success" disabled={generando || cargandoArticulos} on:click={descargar}>
@@ -227,7 +292,25 @@
 
   <div class="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <FiltroPeriodoFechas bind:desde={fechaDesde} bind:hasta={fechaHasta} idPrefix="dinamicas" />
+      <div class="space-y-4">
+        <div>
+          <label for="proveedor" class="mb-2 block text-sm font-medium text-gray-700">Proveedor</label>
+          <select
+            id="proveedor"
+            bind:value={proveedorCodigo}
+            onchange={cambiarProveedor}
+            class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+          >
+            {#if !proveedores.some((proveedor) => proveedor.codigo === proveedorCodigo)}
+              <option value={proveedorCodigo}>{proveedorCodigo}</option>
+            {/if}
+            {#each proveedores as proveedor (proveedor.codigo)}
+              <option value={proveedor.codigo}>{proveedor.codigo} — {proveedor.descripcion}</option>
+            {/each}
+          </select>
+        </div>
+        <FiltroPeriodoFechas bind:desde={fechaDesde} bind:hasta={fechaHasta} idPrefix="dinamicas" />
+      </div>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label for="grupo-1" class="mb-2 block text-sm font-medium text-gray-700">Grupo 1</label>
@@ -237,6 +320,15 @@
             class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
           />
           <p class="mt-1 text-xs text-gray-500">{codigos1.length} productos</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            disabled={codigos1.length === 0}
+            on:click={() => borrarGrupo(1)}
+          >
+            Borrar seleccionados
+          </Button>
         </div>
         <div>
           <label for="grupo-2" class="mb-2 block text-sm font-medium text-gray-700">Grupo 2</label>
@@ -246,6 +338,15 @@
             class="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
           />
           <p class="mt-1 text-xs text-gray-500">{codigos2.length} productos</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-2"
+            disabled={codigos2.length === 0}
+            on:click={() => borrarGrupo(2)}
+          >
+            Borrar seleccionados
+          </Button>
         </div>
       </div>
     </div>

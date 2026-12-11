@@ -80,9 +80,19 @@ function comoNumero(valor) {
   return valor ?? "";
 }
 
+function textoColumnaProveedor(codigo, descripcion) {
+  if (String(codigo || "").trim().toUpperCase() === PROVEEDOR) return PROVEEDOR_TEXTO;
+  const texto = String(descripcion || "").trim();
+  return texto || String(codigo || "").trim();
+}
+
 function validarPedidoDinamicas(body) {
   const fechaDesde = String(body?.fechaDesde || "");
   const fechaHasta = String(body?.fechaHasta || "");
+  const proveedor = String(body?.proveedorCodigo || PROVEEDOR).trim();
+  if (!proveedor || proveedor.length > 20) {
+    return { ok: false, message: "Elegí un proveedor" };
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaDesde) || !/^\d{4}-\d{2}-\d{2}$/.test(fechaHasta)) {
     return { ok: false, message: "Se requieren fechaDesde y fechaHasta con formato AAAA-MM-DD" };
   }
@@ -125,7 +135,7 @@ function validarPedidoDinamicas(body) {
     grupos.push({ nombre, codigosProveedor: codigos });
   }
 
-  return { ok: true, pedido: { fechaDesde, fechaHasta, grupos } };
+  return { ok: true, pedido: { fechaDesde, fechaHasta, proveedor, grupos } };
 }
 
 const FILTRO = `
@@ -146,9 +156,9 @@ const JOIN = `
   INNER JOIN t_clientes ON t_clientes.Codigo = facturacabeza.ClienteCodigo
 `;
 
-async function consultarGrupo(sequelize, { fechaDesde, fechaHasta, codigosProveedor }) {
+async function consultarGrupo(sequelize, { fechaDesde, fechaHasta, codigosProveedor, proveedor }) {
   const replacements = {
-    proveedor: PROVEEDOR,
+    proveedor,
     sucursal: SUCURSAL,
     fechaDesde,
     fechaHasta,
@@ -192,6 +202,14 @@ async function consultarGrupo(sequelize, { fechaDesde, fechaHasta, codigosProvee
   return { resumen, detalle };
 }
 
+async function descripcionProveedor(sequelize, proveedor) {
+  const filas = await sequelize.query(
+    `SELECT Descripcion FROM t_proveedores WHERE Codigo = :proveedor LIMIT 1`,
+    { replacements: { proveedor }, type: QueryTypes.SELECT }
+  );
+  return filas[0]?.Descripcion || "";
+}
+
 async function consultarDinamicas(sequelize, pedido) {
   const grupos = [];
   for (const grupo of pedido.grupos) {
@@ -199,10 +217,16 @@ async function consultarDinamicas(sequelize, pedido) {
       fechaDesde: pedido.fechaDesde,
       fechaHasta: pedido.fechaHasta,
       codigosProveedor: grupo.codigosProveedor,
+      proveedor: pedido.proveedor,
     });
     grupos.push({ nombre: grupo.nombre, ...filas });
   }
-  return { mes: rotuloMes(pedido.fechaDesde), grupos };
+  const descripcion = await descripcionProveedor(sequelize, pedido.proveedor);
+  return {
+    mes: rotuloMes(pedido.fechaDesde),
+    grupos,
+    proveedorTexto: textoColumnaProveedor(pedido.proveedor, descripcion),
+  };
 }
 
 function filasResumen(grupo) {
@@ -220,7 +244,7 @@ function filasResumen(grupo) {
   return filas;
 }
 
-function filasDetalle(grupo) {
+function filasDetalle(grupo, proveedorTexto = PROVEEDOR_TEXTO) {
   const filas = [CABECERA_DETALLE];
   for (const fila of grupo.detalle) {
     filas.push([
@@ -231,13 +255,13 @@ function filasDetalle(grupo) {
       comoNumero(fila.Cantidad),
       comoNumero(fila.PorcentajeBonificado),
       fila.Cliente ?? "",
-      PROVEEDOR_TEXTO,
+      proveedorTexto,
     ]);
   }
   return filas;
 }
 
-function armarLibroDinamicas({ mes, grupos }) {
+function armarLibroDinamicas({ mes, grupos, proveedorTexto = PROVEEDOR_TEXTO }) {
   const libro = XLSX.utils.book_new();
   const general = XLSX.utils.aoa_to_sheet([
     [`DINAMICA ${mes} ${TITULO_SUCURSAL}`],
@@ -249,7 +273,7 @@ function armarLibroDinamicas({ mes, grupos }) {
   for (const grupo of grupos) {
     XLSX.utils.book_append_sheet(
       libro,
-      XLSX.utils.aoa_to_sheet(filasDetalle(grupo)),
+      XLSX.utils.aoa_to_sheet(filasDetalle(grupo, proveedorTexto)),
       grupo.nombre
     );
   }
@@ -278,6 +302,7 @@ module.exports = {
   formatDate,
   formatFactura,
   rotuloMes,
+  textoColumnaProveedor,
   validarPedidoDinamicas,
   consultarDinamicas,
   armarLibroDinamicas,
