@@ -17,6 +17,7 @@ const {
 const { procesarFacturacionNeta } = require('../services/informeFacturacionNeta.service');
 const { obtenerInformeIvaComprobantes } = require('../services/informeIvaComprobantes.service');
 const { armarInformeMovimientoStock } = require('../utils/informeMovimientoStock');
+const { generarExcelDinamicas } = require('../services/informeDinamicas.service');
 
 // Informe de ventas por productos
 exports.ventasPorProductos = async (req, res) => {
@@ -2658,6 +2659,33 @@ exports.informeMovimientoStock = async (req, res) => {
       success: false,
       message: 'Error al obtener el movimiento de stock',
       error: error.message,
+    });
+  }
+};
+
+exports.informeDinamicasExcel = async (req, res) => {
+  try {
+    if (!req.db) {
+      return res.status(500).json({
+        success: false,
+        message: 'No hay conexión a la base de la empresa',
+      });
+    }
+    const { buffer, filename } = await generarExcelDinamicas(req.db, req.body);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (error) {
+    const status = error.status || 500;
+    if (status >= 500) {
+      console.error('Error al generar el Excel de dinámicas:', error);
+    }
+    return res.status(status).json({
+      success: false,
+      message: status === 400 ? error.message : 'Error al generar el Excel de dinámicas',
     });
   }
 }; 

@@ -83,6 +83,7 @@
         { label: 'Rubros', url: '/ventas/informes/rubros' },
         { label: 'Marcas', url: '/ventas/informes/marcas' },
         { label: 'Proveedores', url: '/ventas/informes/proveedores' },
+        { label: 'Dinámicas', url: '/ventas/informes/dinamicas' },
         { label: 'Fechas', url: '/ventas/informes/fechas' }
       ]},
         { label: 'Presupuestos', url: '/ventas/presupuestos' }

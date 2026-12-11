@@ -36,6 +36,7 @@ router.get('/ventas-rubros-provincia/pdf', informesController.generarPDFVentasPo
 router.post('/ventas-rubros-provincia/export-auto', informesController.exportarRubrosProvinciaAuto);
 
 // Ruta para el informe de ventas por clientes
+router.post('/dinamicas/excel', informesController.informeDinamicasExcel);
 router.get('/ventas-por-clientes', informesController.informeVentasPorClientes);
 router.get('/ventas-por-clientes/detalle-pdf', informesController.generarPDFDetalleCliente);
 

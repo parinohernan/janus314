@@ -59,7 +59,8 @@
     Bug,
     Database,
     Trash2,
-    Image
+    Image,
+    Layers
   } from 'lucide-svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
   import { devOptions } from '$lib/stores/devOptionsStore';
@@ -144,6 +145,7 @@
     'informes-productos': Package,
     'informes-clientes': Users,
     'informes-proveedores': Factory,
+    'informes-dinamicas': Layers,
     'informes-fechas': Calendar,
     'informes-iva': Percent,
     'informes-estado': LayoutDashboard,
@@ -338,6 +340,7 @@
         },
         { label: 'Clientes', url: '/ventas/informes/clientes', icon: 'informes-clientes' },
         { label: 'Proveedores', url: '/ventas/informes/proveedores', icon: 'informes-proveedores' },
+        { label: 'Dinámicas', url: '/ventas/informes/dinamicas', icon: 'informes-dinamicas' },
         { label: 'Fechas', url: '/ventas/informes/fechas', icon: 'informes-fechas' }
       ]
     },

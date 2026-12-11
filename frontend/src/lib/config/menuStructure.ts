@@ -74,6 +74,7 @@ export const MENU_ENTRIES: MenuEntry[] = [
 	{ id: '/ventas/informes/marcas', url: '/ventas/informes/marcas', label: 'Marcas', parentId: 'informes', parentLabel: 'Informes' },
 	{ id: '/ventas/informes/clientes', url: '/ventas/informes/clientes', label: 'Clientes', parentId: 'informes', parentLabel: 'Informes' },
 	{ id: '/ventas/informes/proveedores', url: '/ventas/informes/proveedores', label: 'Proveedores', parentId: 'informes', parentLabel: 'Informes' },
+	{ id: '/ventas/informes/dinamicas', url: '/ventas/informes/dinamicas', label: 'Dinámicas', parentId: 'informes', parentLabel: 'Informes' },
 	{ id: '/ventas/informes/fechas', url: '/ventas/informes/fechas', label: 'Fechas', parentId: 'informes', parentLabel: 'Informes' },
 	// Sincronización
 	{ id: 'sincronizacion', url: '', label: 'Sincronizar Móviles', parentId: '', parentLabel: '' },
