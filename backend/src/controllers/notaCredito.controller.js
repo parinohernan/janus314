@@ -10,6 +10,7 @@ const DEV_PASSWORD = process.env.DEV_OPTIONS_PASSWORD || "tel0303456";
 const TIPOS_NC_FISCAL = new Set(["NCA", "NCB", "NCC"]);
 const numerosControlController = require("./numerosControl.controller");
 const NotaCreditoService = require("../services/notaCredito.service");
+const NotaCreditoValidator = require("../services/notaCreditoValidator.service");
 const { aplicarBonificacionATotales } = require("../utils/bonificacionGeneral");
 const { modeloPorConexion } = require("../utils/modeloPorConexion");
 const {
@@ -374,7 +375,7 @@ exports.crearNotaCreditoRapidaDesdePreventa = async (req, res) => {
         message: "Faltan datos de la preventa (preventaTipo, preventaSucursal, preventaNumero)",
       });
     }
-    const tipoNC = (DocumentoTipo === "NCA" || DocumentoTipo === "NCB" || DocumentoTipo === "NCF") ? DocumentoTipo : "NCF";
+    const tipoNC = (DocumentoTipo === "NCA" || DocumentoTipo === "NCB" || DocumentoTipo === "NCC" || DocumentoTipo === "NCF") ? DocumentoTipo : "NCF";
     if (!FacturaReferencia || !FacturaReferencia.tipo || !FacturaReferencia.sucursal || !FacturaReferencia.numero) {
       return res.status(400).json({
         success: false,
@@ -435,6 +436,20 @@ exports.crearNotaCreditoRapidaDesdePreventa = async (req, res) => {
 
     // Validar que la factura de referencia sea de este cliente
     const facturaRef = FacturaReferencia;
+    const asociacion = NotaCreditoValidator.validarComprobanteAsociado(
+      tipoNC,
+      facturaRef.tipo
+    );
+    if (!asociacion.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: asociacion.errors[0],
+      });
+    }
+    if (asociacion.facturaTipo) {
+      facturaRef.tipo = asociacion.facturaTipo;
+    }
+
     const facturaAsociada = await FacturaCabeza.findOne({
       where: {
         DocumentoTipo: facturaRef.tipo,
@@ -564,6 +579,20 @@ exports.crearNotaCredito = async (req, res) => {
       notaCreditoData.factura_sucursal = notaCreditoData.FacturaReferencia.sucursal;
       notaCreditoData.factura_numero = notaCreditoData.FacturaReferencia.numero;
       delete notaCreditoData.FacturaReferencia;
+    }
+
+    const asociacion = NotaCreditoValidator.validarComprobanteAsociado(
+      notaCreditoData.DocumentoTipo,
+      notaCreditoData.factura_tipo
+    );
+    if (!asociacion.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: asociacion.errors[0],
+      });
+    }
+    if (asociacion.facturaTipo) {
+      notaCreditoData.factura_tipo = asociacion.facturaTipo;
     }
 
     // Crear nota de crédito usando el servicio

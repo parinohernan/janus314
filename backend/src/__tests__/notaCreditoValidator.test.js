@@ -5,6 +5,7 @@ const base = {
   DocumentoSucursal: "0004",
   CodigoCliente: "1",
   Fecha: "2026-09-23",
+  factura_tipo: "FCB",
 };
 
 describe("NotaCreditoValidator", () => {
@@ -27,5 +28,39 @@ describe("NotaCreditoValidator", () => {
     });
     expect(isValid).toBe(false);
     expect(errors.some((e) => e.includes("precio unitario"))).toBe(true);
+  });
+
+  test("NCA, NCB y NCC exigen la factura de la misma letra", () => {
+    expect(
+      NotaCreditoValidator.validarComprobanteAsociado("NCA", "FCA").isValid
+    ).toBe(true);
+    expect(
+      NotaCreditoValidator.validarComprobanteAsociado("NCB", "B").facturaTipo
+    ).toBe("FCB");
+    expect(
+      NotaCreditoValidator.validarComprobanteAsociado("NCC", "FCC").isValid
+    ).toBe(true);
+
+    const sinFactura = NotaCreditoValidator.validarComprobanteAsociado("NCA", "");
+    expect(sinFactura.isValid).toBe(false);
+    expect(sinFactura.errors[0]).toMatch(/factura A/);
+
+    const otraLetra = NotaCreditoValidator.validarComprobanteAsociado("NCB", "FCA");
+    expect(otraLetra.isValid).toBe(false);
+    expect(otraLetra.errors[0]).toMatch(/factura B/);
+
+    const prefactura = NotaCreditoValidator.validarComprobanteAsociado("NCC", "PRF");
+    expect(prefactura.isValid).toBe(false);
+  });
+
+  test("NCF acepta cualquier comprobante, o ninguno", () => {
+    for (const tipo of ["FCA", "FCB", "FCC", "PRF", "TKB", "A", ""]) {
+      expect(
+        NotaCreditoValidator.validarComprobanteAsociado("NCF", tipo).isValid
+      ).toBe(true);
+    }
+    expect(
+      NotaCreditoValidator.validarComprobanteAsociado("NCF", "A").facturaTipo
+    ).toBe("FCA");
   });
 });

@@ -23,8 +23,13 @@
 	import CaeModal from '$lib/components/facturas/CaeModal.svelte';
 	import ImprimirModal from '$lib/components/facturas/ImprimirModal.svelte';
 	import DetalleFacturaModal from '$lib/components/facturas/DetalleFacturaModal.svelte';
+	import {
+		comprobantePermitidoParaNc,
+		facturaEsperadaPorNc,
+		mensajeComprobanteAsociado
+	} from '$lib/utils/comprobanteAsociadoNc';
 
-	type TipoNC = 'NCA' | 'NCB' | 'NCF';
+	type TipoNC = 'NCA' | 'NCB' | 'NCC' | 'NCF';
 	type FacturaOption = { tipo: string; sucursal: string; numero: string; fecha: string; total: number; label: string };
 
 	let preventa: Preventa | null = null;
@@ -50,8 +55,11 @@
 	const tiposNC: { value: TipoNC; label: string }[] = [
 		{ value: 'NCA', label: 'Nota de crédito A' },
 		{ value: 'NCB', label: 'Nota de crédito B' },
+		{ value: 'NCC', label: 'Nota de crédito C' },
 		{ value: 'NCF', label: 'Nota de crédito F' }
 	];
+
+	$: facturaEsperada = facturaEsperadaPorNc(documentoTipo);
 
 	const NC_RAPIDA_PATH = '/ventas/notascredito/rapida';
 	let skipPersist = false;
@@ -77,26 +85,6 @@
 			error = null;
 			itemsNC = (preventa.items || []).map(lineaDesdePreventaItem);
 			porcentajeBonificacion = acotarPorcentaje(preventa.preventa?.PorcentajeBonificacion);
-			// Cargar facturas del cliente para comprobante asociado
-			if (preventa?.preventa?.ClienteCodigo) {
-				loadingFacturas = true;
-				const res = await FacturaService.obtenerUltimasFacturasCliente(preventa.preventa.ClienteCodigo, 50);
-				if (res.success && res.data?.length) {
-					facturasCliente = res.data.map((f: { tipo: string; sucursal: string; numero: string; fecha: string; total: number; label: string }) => ({
-						tipo: f.tipo,
-						sucursal: f.sucursal,
-						numero: f.numero,
-						fecha: f.fecha,
-						total: f.total ?? 0,
-						label: f.label
-					}));
-					if (!facturaSeleccionada && facturasCliente.length > 0) facturaSeleccionada = facturasCliente[0];
-				} else {
-					facturasCliente = [];
-					facturaSeleccionada = null;
-				}
-				loadingFacturas = false;
-			}
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Error al cargar la preventa';
 			preventa = null;
@@ -139,13 +127,17 @@
 				if (filters.porcentajeBonificacion != null) {
 					porcentajeBonificacion = acotarPorcentaje(filters.porcentajeBonificacion);
 				}
-				if (filters.facturaSeleccionada && facturasCliente.some(f => f.tipo === filters.facturaSeleccionada?.tipo && f.numero === filters.facturaSeleccionada?.numero)) {
+				if (filters.facturaSeleccionada) {
 					facturaSeleccionada = filters.facturaSeleccionada;
 				}
 				if (savedState?.scroll && typeof window !== 'undefined') {
 					requestAnimationFrame(() => window.scrollTo(0, savedState.scroll));
 				}
 			}
+		}
+
+		if (preventa?.preventa?.ClienteCodigo) {
+			await cargarFacturasCliente(preventa.preventa.ClienteCodigo, !facturaSeleccionada);
 		}
 	});
 
@@ -171,10 +163,59 @@
 		}
 	});
 
+	async function cargarFacturasCliente(codigoCliente: string, seleccionarPrimera: boolean) {
+		loadingFacturas = true;
+		try {
+			const tipoFiltro = facturaEsperadaPorNc(documentoTipo) || undefined;
+			const res = await FacturaService.obtenerUltimasFacturasCliente(codigoCliente, 50, 1, tipoFiltro);
+			if (res.success && res.data?.length) {
+				facturasCliente = res.data.map((f: FacturaOption) => ({
+					tipo: f.tipo,
+					sucursal: f.sucursal,
+					numero: f.numero,
+					fecha: f.fecha,
+					total: f.total ?? 0,
+					label: f.label
+				}));
+			} else {
+				facturasCliente = [];
+			}
+			if (
+				facturaSeleccionada &&
+				!comprobantePermitidoParaNc(documentoTipo, facturaSeleccionada.tipo)
+			) {
+				facturaSeleccionada = null;
+			}
+			if (seleccionarPrimera && !facturaSeleccionada && facturasCliente.length > 0) {
+				facturaSeleccionada = facturasCliente[0];
+			}
+		} finally {
+			loadingFacturas = false;
+		}
+	}
+
+	async function onCambioTipoNc() {
+		if (
+			facturaSeleccionada &&
+			!comprobantePermitidoParaNc(documentoTipo, facturaSeleccionada.tipo)
+		) {
+			facturaSeleccionada = null;
+		}
+		const codigo = preventa?.preventa?.ClienteCodigo;
+		if (codigo) await cargarFacturasCliente(codigo, false);
+	}
+
 	async function generarNotaCredito() {
 		if (!preventaTipo || !preventaSucursal || !preventaNumero) return;
 		if (!facturaSeleccionada) {
-			error = 'Debe seleccionar una factura del cliente como comprobante asociado.';
+			error = facturaEsperada
+				? `Debe seleccionar una factura ${facturaEsperada.slice(-1)} del cliente como comprobante asociado.`
+				: 'Debe seleccionar un comprobante del cliente como comprobante asociado.';
+			return;
+		}
+		const rechazo = mensajeComprobanteAsociado(documentoTipo, facturaSeleccionada.tipo);
+		if (rechazo) {
+			error = rechazo;
 			return;
 		}
 		loadingSubmit = true;
@@ -199,7 +240,7 @@
 			if (resultado.success && resultado.data) {
 				notaCreditoCreada = resultado.data;
 				// NCA/NCB: obtener CAE desde AFIP (modal); NCF: ir directo a impresión
-				if (documentoTipo === 'NCA' || documentoTipo === 'NCB') {
+				if (documentoTipo === 'NCA' || documentoTipo === 'NCB' || documentoTipo === 'NCC') {
 					showCaeModal = true;
 				} else {
 					showImprimirModal = true;
@@ -385,7 +426,12 @@
 		<div class="bg-white rounded-lg shadow-sm p-6 mb-6">
 			<h2 class="text-lg font-semibold text-gray-700 mb-4">Generar nota de crédito (devolución)</h2>
 			<p class="text-sm text-gray-500 mb-4">
-				Se creará una NC con el contenido de esta preventa. Seleccione la <strong>factura de referencia</strong> (comprobante asociado) del cliente.
+				Se creará una NC con el contenido de esta preventa. Seleccione el comprobante asociado del cliente.
+				{#if facturaEsperada}
+					Una nota de crédito {facturaEsperada.slice(-1)} solo puede asociarse a una factura {facturaEsperada.slice(-1)}.
+				{:else}
+					La nota de crédito F puede asociarse a cualquier comprobante.
+				{/if}
 			</p>
 			<div class="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl mb-6">
 				<div>
@@ -393,6 +439,7 @@
 					<select
 						id="tipoNC"
 						bind:value={documentoTipo}
+						on:change={onCambioTipoNc}
 						class="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-indigo-500"
 					>
 						{#each tiposNC as t}
@@ -416,15 +463,23 @@
 
 			<!-- Panel Facturas de Referencia (igual que en ventas/notascredito/nueva) -->
 			<div id="facturas-referencia-rapida" role="group" aria-labelledby="facturas-ref-label">
-				<span id="facturas-ref-label" class="block text-sm font-medium text-gray-700 mb-2">Facturas de Referencia</span>
+				<span id="facturas-ref-label" class="block text-sm font-medium text-gray-700 mb-2">
+					{facturaEsperada ? `Facturas ${facturaEsperada.slice(-1)}` : 'Comprobantes de referencia'}
+				</span>
 				<div class="border border-gray-300 rounded-md bg-gray-50" style="height: 300px; overflow-y: auto;">
 					{#if loadingFacturas}
 						<div class="flex justify-center items-center h-full">
 							<div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
 						</div>
 					{:else if facturasCliente.length === 0}
-						<div class="flex justify-center items-center h-full text-amber-700 text-sm">
-							<p>Este cliente no tiene facturas. No se puede generar una NC rápida sin factura asociada.</p>
+						<div class="flex justify-center items-center h-full text-amber-700 text-sm px-4 text-center">
+							<p>
+								{#if facturaEsperada}
+									Este cliente no tiene facturas {facturaEsperada.slice(-1)}. Una nota de crédito {facturaEsperada.slice(-1)} solo puede asociarse a una factura {facturaEsperada.slice(-1)}.
+								{:else}
+									Este cliente no tiene comprobantes. No se puede generar una NC rápida sin comprobante asociado.
+								{/if}
+							</p>
 						</div>
 					{:else}
 						<table class="min-w-full divide-y divide-gray-200">

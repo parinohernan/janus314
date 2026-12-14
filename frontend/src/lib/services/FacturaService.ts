@@ -99,7 +99,8 @@ export class FacturaService {
 	public static async obtenerUltimasFacturasCliente(
 		codigoCliente: string,
 		limite: number = 5,
-		pagina: number = 1
+		pagina: number = 1,
+		tipo?: string
 	): Promise<{
 		success: boolean;
 		data?: any;
@@ -109,7 +110,8 @@ export class FacturaService {
 		error?: string;
 	}> {
 		try {
-			const url = `/facturas/cliente/${codigoCliente}?limit=${limite}&page=${pagina}&sort=fecha:desc`;
+			const tipoQuery = tipo ? `&tipo=${encodeURIComponent(tipo)}` : '';
+			const url = `/facturas/cliente/${codigoCliente}?limit=${limite}&page=${pagina}&sort=fecha:desc${tipoQuery}`;
 
 			const response = await fetchWithAuth(url);
 

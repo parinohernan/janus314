@@ -21,6 +21,11 @@
   } from '$lib/utils/notaCreditoTotales';
   import { alicuotaIvaArticulo, alicuotaIvaValor } from '$lib/utils/ivaArticulo';
   import { getTodayISOArgentina } from '$lib/utils/dateUtils';
+  import {
+    comprobantePermitidoParaNc,
+    facturaEsperadaPorNc,
+    mensajeComprobanteAsociado
+  } from '$lib/utils/comprobanteAsociadoNc';
 
   const NOTA_CREDITO_NUEVA_PATH = '/ventas/notascredito/nueva';
 
@@ -99,8 +104,11 @@
   const tiposDocumento = [
     { value: 'NCA', label: 'Nota de Crédito A' },
     { value: 'NCB', label: 'Nota de Crédito B' },
+    { value: 'NCC', label: 'Nota de Crédito C' },
     { value: 'NCF', label: 'Nota de Crédito F' }
   ];
+
+  $: facturaEsperada = facturaEsperadaPorNc(notaCredito.DocumentoTipo);
 
   onMount(async () => {
     try {
@@ -134,6 +142,16 @@
         } | undefined;
         if (filters?.notaCredito) {
           Object.assign(notaCredito, filters.notaCredito);
+        }
+        if (
+          notaCredito.FacturaReferencia &&
+          !comprobantePermitidoParaNc(
+            notaCredito.DocumentoTipo,
+            notaCredito.FacturaReferencia.tipo
+          )
+        ) {
+          notaCredito.FacturaReferencia = undefined;
+          facturaReferenciaBusqueda = '';
         }
         if (filters?.items && Array.isArray(filters.items) && filters.items.length > 0) {
           notaCredito.Items = filters.items.map((it) => ({ ...it, enEdicion: false }));
@@ -223,10 +241,12 @@
     try {
       facturasLoading = true;
       facturasPagina = pagina;
+      const tipoFiltro = facturaEsperadaPorNc(notaCredito.DocumentoTipo) || undefined;
       const resultado = await FacturaService.obtenerUltimasFacturasCliente(
         codigoCliente,
         TAMANIO_PAGINA_FACTURAS,
-        pagina
+        pagina,
+        tipoFiltro
       );
 
       if (resultado.success && resultado.data) {
@@ -302,29 +322,14 @@
   // Actualizar seleccionarFactura para manejar el tipo de documento y cargar items
   async function seleccionarFactura(factura: any) {
     try {
-      // 1. Determinar el tipo de nota de crédito según la factura
-      const tipoMap: Record<string, string> = {
-        'FCA': 'NCA',
-        'FCB': 'NCB',
-        'FCC': 'NCC',
-        'PRF': 'NCF'
-      };
-      const tipoNotaCredito = tipoMap[factura.tipo];
-
-      if (!tipoNotaCredito) {
-        throw new Error('Tipo de factura no válido para nota de crédito');
+      const rechazo = mensajeComprobanteAsociado(notaCredito.DocumentoTipo, factura.tipo);
+      if (rechazo) {
+        error = rechazo;
+        return;
       }
+      error = null;
 
-      // Actualizar tipo de documento
-      notaCredito.DocumentoTipo = tipoNotaCredito;
-
-      // Obtener nuevo número de comprobante
-      notaCredito.DocumentoNumero = await NotaCreditoService.obtenerProximoNumero(
-        tipoNotaCredito,
-        notaCredito.DocumentoSucursal
-      );
-
-      // 2. Obtener detalle de la factura y cargar items
+      // Obtener detalle de la factura y cargar items
       const resultado = await FacturaService.obtenerDetalleFactura(
         factura.tipo,
         factura.sucursal,
@@ -506,6 +511,15 @@
       return false;
     }
 
+    const rechazoAsociado = mensajeComprobanteAsociado(
+      notaCredito.DocumentoTipo,
+      notaCredito.FacturaReferencia?.tipo
+    );
+    if (rechazoAsociado) {
+      error = rechazoAsociado;
+      return false;
+    }
+
     return true;
   }
 
@@ -636,11 +650,24 @@
   // Agregar una nueva función para actualizar el número al cambiar el tipo
   async function actualizarNumeroComprobante() {
     try {
-      // Obtener nuevo número de comprobante según el tipo de documento actual
       notaCredito.DocumentoNumero = await NotaCreditoService.obtenerProximoNumero(
         notaCredito.DocumentoTipo,
         notaCredito.DocumentoSucursal
       );
+      if (
+        notaCredito.FacturaReferencia &&
+        !comprobantePermitidoParaNc(
+          notaCredito.DocumentoTipo,
+          notaCredito.FacturaReferencia.tipo
+        )
+      ) {
+        notaCredito.FacturaReferencia = undefined;
+        facturaReferenciaBusqueda = '';
+      }
+      facturasPagina = 1;
+      if (notaCredito.CodigoCliente) {
+        await buscarFacturasCliente(notaCredito.CodigoCliente, 1);
+      }
     } catch (err) {
       console.error('Error al obtener nuevo número de comprobante:', err);
       error = err instanceof Error ? err.message : 'Error desconocido';
@@ -798,10 +825,26 @@
           {/if}
         </div>
       </div>
+      <!-- Tipo de documento: define qué comprobantes se pueden asociar -->
+      <div>
+        <label for="tipoDocumento" class="block text-sm font-medium text-gray-700 mb-1">
+          Tipo de Documento
+        </label>
+        <select
+          id="tipoDocumento"
+          bind:value={notaCredito.DocumentoTipo}
+          on:change={actualizarNumeroComprobante}
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {#each tiposDocumento as tipo}
+            <option value={tipo.value}>{tipo.label}</option>
+          {/each}
+        </select>
+      </div>
       <!-- Panel fijo de Facturas de Referencia -->
       <div class="md:col-span-3">
-        <label class="block text-sm font-medium text-gray-700 mb-2">
-          Facturas de Referencia
+        <label class="block text-sm font-medium text-gray-700 mb-1">
+          {facturaEsperada ? 'Facturas de Referencia' : 'Comprobantes de referencia'}
           {#if facturasTotal > 0}
             <span class="font-normal text-gray-500">
               {#if verTodasFacturas}
@@ -815,6 +858,13 @@
             </span>
           {/if}
         </label>
+        <p class="text-sm text-gray-500 mb-2">
+          {#if facturaEsperada}
+            Una nota de crédito {facturaEsperada.slice(-1)} solo puede asociarse a una factura {facturaEsperada.slice(-1)} ({facturaEsperada}).
+          {:else}
+            La nota de crédito F puede asociarse a cualquier comprobante del cliente.
+          {/if}
+        </p>
         <div class="border border-gray-300 rounded-md bg-gray-50" style="height: 300px; overflow-y: auto;">
           {#if facturasLoading}
             <div class="flex justify-center items-center h-full">
@@ -855,8 +905,14 @@
               </tbody>
             </table>
           {:else if notaCredito.CodigoCliente}
-            <div class="flex justify-center items-center h-full text-gray-500">
-              <p>No se encontraron facturas para este cliente</p>
+            <div class="flex justify-center items-center h-full text-gray-500 px-4 text-center">
+              <p>
+                {#if facturaEsperada}
+                  Este cliente no tiene facturas {facturaEsperada.slice(-1)}.
+                {:else}
+                  No se encontraron comprobantes para este cliente.
+                {/if}
+              </p>
             </div>
           {:else}
             <div class="flex justify-center items-center h-full text-gray-500">
@@ -901,22 +957,6 @@
             Factura seleccionada: <span class="font-medium">{notaCredito.FacturaReferencia.tipo}-{notaCredito.FacturaReferencia.sucursal}-{notaCredito.FacturaReferencia.numero}</span>
           </p>
         {/if}
-      </div>
-      <!-- Tipo de documento -->
-      <div>
-        <label for="tipoDocumento" class="block text-sm font-medium text-gray-700 mb-1">
-          Tipo de Documento
-        </label>
-        <select
-          id="tipoDocumento"
-          bind:value={notaCredito.DocumentoTipo}
-          on:change={actualizarNumeroComprobante}
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          {#each tiposDocumento as tipo}
-            <option value={tipo.value}>{tipo.label}</option>
-          {/each}
-        </select>
       </div>
 
       <!-- Forma de Pago -->

@@ -713,6 +713,10 @@ exports.obtenerUltimasFacturasCliente = async (req, res) => {
       ClienteCodigo: codigoCliente,
       FechaAnulacion: null,
     };
+    const tipo = String(req.query.tipo || "").trim().toUpperCase();
+    if (tipo) {
+      where.DocumentoTipo = tipo;
+    }
     const [total, facturas] = await Promise.all([
       FacturaCabeza.count({ where }),
       FacturaCabeza.findAll({
