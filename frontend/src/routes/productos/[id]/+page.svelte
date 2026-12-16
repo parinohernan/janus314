@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { goto, invalidate } from '$app/navigation';
+  import { goto, invalidate, afterNavigate } from '$app/navigation';
+  import { get } from 'svelte/store';
+  import { tabsStore } from '$lib/stores/tabsStore';
   import Button from '$lib/components/ui/Button.svelte';
   import { fetchWithAuth } from '$lib/utils/fetchWithAuth';
   import { PUBLIC_API_URL } from '$env/static/public';
@@ -255,6 +257,33 @@
     CodigoBarras: ''
   };
   
+  function tituloPestanaProducto(): string {
+    const nombre = String(articulo.Descripcion || '').trim();
+    const base = isEditing ? 'Editar producto' : 'Nuevo producto';
+    return nombre ? `${base} - ${nombre}` : base;
+  }
+
+  let tituloPestana = 'Nuevo producto';
+
+  function actualizarTituloPestana() {
+    const tab = get(tabsStore).tabs.find((t) => t.url === $page.url.pathname);
+    if (tab && tab.label !== tituloPestana) {
+      tabsStore.updateTabLabel(tab.id, tituloPestana);
+    }
+  }
+
+  $: {
+    articulo.Descripcion;
+    isEditing;
+    $page.url.pathname;
+    tituloPestana = tituloPestanaProducto();
+    actualizarTituloPestana();
+  }
+
+  afterNavigate(() => {
+    actualizarTituloPestana();
+  });
+
   let proveedores: Proveedor[] = [];
   let rubros: Rubro[] = [];
   let loading = false;
@@ -530,41 +559,44 @@
 </script>
 
 <svelte:head>
-  <title>{isEditing ? 'Editar' : 'Nuevo'} Producto</title>
+  <title>{tituloPestana}</title>
 </svelte:head>
 
 <div class="container mx-auto p-4">
   <div class="bg-white p-6 rounded-lg shadow-md">
-    <div class="flex justify-between items-center mb-6">
-      <h1 class="text-2xl font-bold">{isEditing ? 'Editar' : 'Nuevo'} Producto</h1>
-      <Button 
-        variant="secondary" 
-        on:click={() => {
-          goto('/productos', { 
-            replaceState: false 
-          });
-        }}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
-          <path fill-rule="evenodd" d="M9.707 14.707a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 1.414L7.414 9H15a1 1 0 110 2H7.414l2.293 2.293a1 1 0 010 1.414z" clip-rule="evenodd" />
-        </svg>
-        Volver a productos
-      </Button>
-    </div>
-    
-    {#if error}
-      <div class="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-        {error}
-      </div>
-    {/if}
-    
-    {#if successMessage}
-      <div class="mb-4 p-3 bg-green-100 border border-green-400 text-green-700 rounded">
-        {successMessage}
-      </div>
-    {/if}
-    
     <form on:submit={handleSubmit}>
+      <div class="sticky top-0 z-20 -mx-6 -mt-6 mb-6 flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-6 py-2">
+        <h1 class="truncate text-lg font-bold">{isEditing ? 'Editar' : 'Nuevo'} Producto</h1>
+        <div class="flex shrink-0 gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            type="button"
+            on:click={() => goto('/productos')}
+            disabled={loading}
+          >
+            Cancelar
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            type="submit"
+            disabled={loading}
+          >
+            {loading ? 'Guardando...' : 'Guardar'}
+          </Button>
+        </div>
+      </div>
+      {#if error}
+        <div class="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
+          {error}
+        </div>
+      {/if}
+      {#if successMessage}
+        <div class="mb-4 p-3 bg-green-100 border border-green-400 text-green-700 rounded">
+          {successMessage}
+        </div>
+      {/if}
       <div class="space-y-6">
         <!-- Datos principales - Obligatorios -->
         <div>
@@ -1195,23 +1227,6 @@
         </div>
       </div>
       
-      <div class="flex justify-between pt-4">
-        <Button
-          variant="secondary"
-          type="button"
-          on:click={() => goto('/productos')}
-          disabled={loading}
-        >
-          Cancelar
-        </Button>
-        <Button
-          variant="primary"
-          type="submit"
-          disabled={loading}
-        >
-          {loading ? 'Guardando...' : 'Guardar'}
-        </Button>
-      </div>
     </form>
   </div>
 </div>

@@ -80,6 +80,7 @@ export function navigateToTab(
  */
 export function getLabelFromUrl(url: string): string {
   const etiquetasExactas: Record<string, string> = {
+    '/ventas/facturas/nueva': 'Nueva factura',
     '/ventas/informes/estado-empresa': 'Estado de la empresa',
     '/desarrollador/base-de-datos': 'Base de datos - optimizar',
     '/desarrollador/resetear': 'Base de datos - resetear',

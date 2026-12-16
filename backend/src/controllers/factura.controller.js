@@ -5,6 +5,7 @@ const numerosControlController = require("./numerosControl.controller");
 const FacturaService = require("../services/factura.service");
 const { adjuntarPreventistasAFacturas } = require("../services/preventaFacturaLink.service");
 const { ensureDescripcionLibreColumn, ensureClienteConsumidorFinal } = require("../utils/posVarios");
+const { mensajeDatosLegalesFactura } = require("../utils/documentoCliente");
 const { alicuotaIvaArticulo } = require("../utils/ivaArticulo");
 const { paginacionFacturasCliente } = require('../utils/paginacionFacturasCliente');
 const articuloSubproductoService = require('../services/articuloSubproducto.service');
@@ -339,6 +340,18 @@ exports.crearFactura = async (req, res) => {
       const { CategoriaIva } = req.models;
       const clienteCf = await ensureClienteConsumidorFinal(Cliente, CategoriaIva, t);
       facturaData.ClienteCodigo = clienteCf.Codigo;
+    }
+
+    const tipoComprobante = String(facturaData.DocumentoTipo || "").trim().toUpperCase();
+    const codigoFacturado = String(facturaData.ClienteCodigo || "").trim().toUpperCase();
+    if ((tipoComprobante === "FCA" || tipoComprobante === "FCB") && codigoFacturado !== "CF") {
+      const clienteLegal = await Cliente.findByPk(codigoFacturado, { transaction: t });
+      const mensajeLegal = mensajeDatosLegalesFactura(clienteLegal);
+      if (mensajeLegal) {
+        await t.rollback();
+        t = null;
+        return res.status(400).json({ message: mensajeLegal });
+      }
     }
 
     facturaData.Items = await articuloSubproductoService.expandirItemsFactura(

@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import type { Cliente, Articulo, ItemFactura, Factura } from '$lib/types/index';
-  import { goto, beforeNavigate } from '$app/navigation';
+  import { goto, beforeNavigate, afterNavigate } from '$app/navigation';
+  import { get } from 'svelte/store';
+  import { tabsStore } from '$lib/stores/tabsStore';
   import { browser } from '$app/environment';
   import { navigationState } from '$lib/stores/navigationState';
   import { PUBLIC_API_URL } from '$env/static/public';
@@ -25,6 +27,7 @@
   import { usaMatematicaExacta } from '$lib/utils/matematicaExacta';
   import { calcularTotalesComprobante, redondear2 } from '$lib/utils/comprobanteTotales';
   import { precioListaSinIva } from '$lib/utils/posTicket';
+  import { mensajeDatosLegalesFactura } from '$lib/utils/documentoCliente';
   import {
     aplicarImportesDesdeDescuento,
     aplicarImportesDesdePrecio,
@@ -35,6 +38,19 @@
 
   const FACTURA_NUEVA_PATH = '/ventas/facturas/nueva';
   let skipPersist = false; // Evitar guardar al cancelar o al salir tras guardar
+
+  function actualizarTituloPestana() {
+    const nombre = String(factura.Cliente?.Descripcion || '').trim();
+    const label = nombre ? `Nueva factura - ${nombre}` : 'Nueva factura';
+    const tab = get(tabsStore).tabs.find((t) => t.url === FACTURA_NUEVA_PATH);
+    if (tab && tab.label !== label) {
+      tabsStore.updateTabLabel(tab.id, label);
+    }
+  }
+
+  afterNavigate(() => {
+    actualizarTituloPestana();
+  });
 
   // Modelo de factura
   const hoy = new Date();
@@ -88,6 +104,7 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
   // Estados
   let loading: boolean = true;
   let error: string | null = null;
+  let clienteParaCorregir: string | null = null;
   let guardadoExitoso = false;
   
   // Variable para mostrar sucursal y número
@@ -259,6 +276,7 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
           if (factura.DocumentoTipo) {
             await obtenerProximoNumero();
           }
+          actualizarTituloPestana();
           if (savedState?.scroll && typeof window !== 'undefined') {
             requestAnimationFrame(() => window.scrollTo(0, savedState.scroll));
           }
@@ -437,6 +455,8 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
         
         // Actualizar tipos de documento según categoría IVA
         actualizarTiposDocumento(encabezado.Cliente.CategoriaIva);
+        avisoDatosLegales(encabezado.Cliente);
+        actualizarTituloPestana();
       }
 
       // Cargar forma de pago
@@ -513,6 +533,8 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
     }
 
     aplicarDatosComercialesCliente(cliente);
+    avisoDatosLegales(cliente);
+    actualizarTituloPestana();
     
     // Actualizar tipos de documento según categoría IVA
     actualizarTiposDocumento(cliente.CategoriaIva);
@@ -787,6 +809,36 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
   };
   
   // Funciones de validación modularizadas
+  function facturaExigeDatosLegales(): boolean {
+    const tipo = String(factura.DocumentoTipo || '').toUpperCase();
+    return tipo === 'FCA' || tipo === 'FCB';
+  }
+
+  function avisoDatosLegales(cliente: { Codigo?: string; TipoDocumento?: string | null; Cuit?: string | null } | null) {
+    if (!facturaExigeDatosLegales()) {
+      if (clienteParaCorregir) {
+        clienteParaCorregir = null;
+        error = null;
+      }
+      return;
+    }
+    const codigo = String(cliente?.Codigo || factura.ClienteCodigo || '').trim();
+    if (!codigo || codigo.toUpperCase() === 'CF') {
+      clienteParaCorregir = null;
+      return;
+    }
+    const mensaje = mensajeDatosLegalesFactura(cliente);
+    if (mensaje) {
+      error = mensaje;
+      clienteParaCorregir = codigo;
+      return;
+    }
+    if (clienteParaCorregir === codigo) {
+      clienteParaCorregir = null;
+      error = null;
+    }
+  }
+
   const validarCliente = () => {
     if (!factura.ClienteCodigo) {
       return "Debe seleccionar un cliente";
@@ -854,7 +906,24 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
       return;
     }
     
-    if (!validarFactura()) return;
+    if (!validarFactura()) {
+      clienteParaCorregir = null;
+      return;
+    }
+
+    if (facturaExigeDatosLegales()) {
+      const codigo = String(factura.ClienteCodigo || '').trim();
+      if (codigo && codigo.toUpperCase() !== 'CF') {
+        const clienteActual = await cargarClientePorCodigo(codigo);
+        const mensajeLegal = mensajeDatosLegalesFactura(clienteActual);
+        if (mensajeLegal) {
+          error = mensajeLegal;
+          clienteParaCorregir = codigo;
+          return;
+        }
+      }
+    }
+    clienteParaCorregir = null;
     
     loading = true;
     error = null;
@@ -1350,6 +1419,11 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
   {#if error}
     <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
       <p>{error}</p>
+      {#if clienteParaCorregir}
+        <a href="/clientes/{clienteParaCorregir}" class="mt-2 inline-block font-medium underline">
+          Abrir la ficha del cliente
+        </a>
+      {/if}
     </div>
   {/if}
 
@@ -1464,6 +1538,7 @@ const fechaFormateada = hoy.toISOString().substring(0, 10);
               on:change={async () => {
                 await obtenerProximoNumero();
                 recalcularTotales();
+                avisoDatosLegales(factura.Cliente);
               }}
               class="w-full sm:w-2/5 min-w-[8rem] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >

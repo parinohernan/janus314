@@ -216,8 +216,8 @@
           <Icon icon={getIconComponent(tab.icon)} size={16} strokeWidth={2.5} />
         </div>
 
-        <!-- Label del tab -->
-        <span class="flex-1 truncate text-sm font-medium select-none">
+        <!-- Label del tab: se corta con puntos y el texto completo aparece al pasar el mouse -->
+        <span class="min-w-0 flex-1 truncate text-sm font-medium select-none" title={tab.label}>
           {tab.label}
         </span>
 

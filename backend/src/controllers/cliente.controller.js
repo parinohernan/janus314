@@ -12,6 +12,10 @@ const {
   describirErrorCliente,
 } = require("../utils/clientePersistencia.util");
 const { ensureClienteConsumidorFinal } = require("../utils/posVarios");
+const {
+  categoriaEsConsumidorFinal,
+  validarDocumentoCliente,
+} = require("../utils/documentoCliente");
 const { analizarClientesCsv, normalizarNombre } = require("../utils/importarClientesCsv");
 
 // Obtener todos los clientes (con filtros y paginación)
@@ -102,6 +106,7 @@ const getAllClientes = async (req, res) => {
         "CodigoVendedor",
         "CodigoPostal",
         "PorcentajeBonificacionGeneral",
+        "TipoDocumento",
       ],
     });
 
@@ -192,10 +197,30 @@ function generarCodigoUnico() {
   return uuidv4().replace(/-/g, '').substring(0, 8).toUpperCase();
 }
 
+async function aplicarDocumentoCliente(clienteData, CategoriaIva) {
+  const codigo = clienteData.CategoriaIva;
+  let descripcion = "";
+  if (CategoriaIva && codigo) {
+    const categoria = await CategoriaIva.findByPk(codigo);
+    descripcion = categoria?.Descripcion || "";
+  }
+  const documento = validarDocumentoCliente({
+    tipoDocumento: clienteData.TipoDocumento,
+    cuit: clienteData.Cuit,
+    esConsumidorFinal: categoriaEsConsumidorFinal(codigo, descripcion),
+  });
+  if (!documento.ok) {
+    return documento;
+  }
+  clienteData.TipoDocumento = documento.tipoDocumento;
+  clienteData.Cuit = documento.cuit;
+  return null;
+}
+
 // Crear nuevo cliente
 const createCliente = async (req, res) => {
   try {
-    const { Cliente, Localidad } = req.models;
+    const { Cliente, Localidad, CategoriaIva } = req.models;
     const clienteData = { ...req.body };
 
     // Validar campos obligatorios
@@ -205,8 +230,12 @@ const createCliente = async (req, res) => {
     if (!clienteData.CategoriaIva) {
       return res.status(400).json({ message: "La categoría de IVA es obligatoria" });
     }
-    if (!clienteData.Cuit || clienteData.Cuit.length !== 11) {
-      return res.status(400).json({ message: "El CUIT es obligatorio y debe tener 11 dígitos" });
+    const errorDocumento = await aplicarDocumentoCliente(clienteData, CategoriaIva);
+    if (errorDocumento) {
+      return res.status(400).json({
+        message: errorDocumento.message,
+        campo: errorDocumento.campo,
+      });
     }
 
     let codigo = (clienteData.Codigo || '').trim().toUpperCase();
@@ -252,7 +281,7 @@ const createCliente = async (req, res) => {
 // Actualizar cliente
 const updateCliente = async (req, res) => {
   try {
-    const { Cliente, Localidad } = req.models;
+    const { Cliente, Localidad, CategoriaIva } = req.models;
     const cliente = await Cliente.findByPk(req.params.id);
 
     if (!cliente) {
@@ -266,8 +295,17 @@ const updateCliente = async (req, res) => {
       });
     }
 
+    const clienteData = { ...req.body };
+    const errorDocumento = await aplicarDocumentoCliente(clienteData, CategoriaIva);
+    if (errorDocumento) {
+      return res.status(400).json({
+        message: errorDocumento.message,
+        campo: errorDocumento.campo,
+      });
+    }
+
     // Procesar los datos para manejar correctamente campos vacíos que son claves foráneas
-    const clienteData = prepararDatosCliente({ ...req.body });
+    Object.assign(clienteData, prepararDatosCliente(clienteData));
 
     await aplicarLocalidadDesdeCodigoPostal(clienteData, Localidad);
 

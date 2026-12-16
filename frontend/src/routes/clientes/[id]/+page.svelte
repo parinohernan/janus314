@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
-  import { goto } from '$app/navigation';
+  import { goto, afterNavigate } from '$app/navigation';
+  import { get } from 'svelte/store';
+  import { tabsStore } from '$lib/stores/tabsStore';
   import Button from '$lib/components/ui/Button.svelte';
   import EntitySelector from '$lib/components/ui/EntitySelector.svelte';
   import type { Cliente } from '$lib/types/cliente';
@@ -11,6 +13,12 @@
   import { LocalidadService, type Localidad } from '$lib/services/LocalidadService';
   import { VendedorService, type VendedorOption } from '$lib/services/VendedorService';
   import { PortalAdminService } from '$lib/services/PortalAdminService';
+  import {
+    TIPO_CUIT,
+    TIPO_DNI,
+    categoriaEsConsumidorFinal,
+    validarDocumentoCliente
+  } from '$lib/utils/documentoCliente';
   
   let isEditing = $page.params.id !== 'nuevo';
   
@@ -59,7 +67,7 @@
     ZonaCodigo: '',
     InvCuentaVentas: null,
     CliCuentaCredito: null,
-    TipoDocumento: '',
+    TipoDocumento: TIPO_CUIT,
     CodigoLocalidad: ''
   };
   
@@ -78,6 +86,33 @@
   let portalPin: string | null = null;
   let portalLoading = false;
   let portalMsg: string | null = null;
+
+  function tituloPestanaCliente(): string {
+    const nombre = String(cliente.Descripcion || '').trim();
+    const base = isEditing ? 'Editar cliente' : 'Nuevo cliente';
+    return nombre ? `${base} - ${nombre}` : base;
+  }
+
+  let tituloPestana = 'Nuevo cliente';
+
+  function actualizarTituloPestana() {
+    const tab = get(tabsStore).tabs.find((t) => t.url === $page.url.pathname);
+    if (tab && tab.label !== tituloPestana) {
+      tabsStore.updateTabLabel(tab.id, tituloPestana);
+    }
+  }
+
+  $: {
+    cliente.Descripcion;
+    isEditing;
+    $page.url.pathname;
+    tituloPestana = tituloPestanaCliente();
+    actualizarTituloPestana();
+  }
+
+  afterNavigate(() => {
+    actualizarTituloPestana();
+  });
 
   const sincronizarLocalidadDesdeCodigoPostal = (): void => {
     if (!cliente.CodigoPostal) return;
@@ -101,6 +136,7 @@
           cliente = {
             ...cliente,
             ...clienteData,
+            TipoDocumento: clienteData.TipoDocumento || TIPO_CUIT,
             PorcentajeBonificacionGeneral: Number(clienteData.PorcentajeBonificacionGeneral) || 0
           };
         } else {
@@ -175,7 +211,12 @@
     if (!cliente.Codigo) formErrors.Codigo = 'El código es obligatorio';
     if (!cliente.Descripcion) formErrors.Descripcion = 'La razón social es obligatoria';
     if (!cliente.CategoriaIva) formErrors.CategoriaIva = 'La categoría IVA es obligatoria';
-    if (!cliente.Cuit) formErrors.Cuit = 'El CUIT es obligatorio';
+    const errorDocumento = validarDocumentoCliente(
+      cliente.TipoDocumento,
+      cliente.Cuit,
+      categoriaEsConsumidorFinal(cliente.CategoriaIva, descripcionCategoriaActual())
+    );
+    if (errorDocumento) formErrors.Cuit = errorDocumento;
     if (!cliente.Calle) formErrors.Calle = 'La calle es obligatoria';
     if (!cliente.ProvinciaCodigo) formErrors.ProvinciaCodigo = 'La provincia es obligatoria';
     if (!cliente.CodigoPostal) formErrors.CodigoPostal = 'La localidad es obligatoria';
@@ -245,6 +286,24 @@
     }
   };
 
+  function descripcionCategoriaActual(): string {
+    return categoriasIva.find((c) => c.Codigo === cliente.CategoriaIva)?.Descripcion || '';
+  }
+
+  function alCambiarCategoriaIva(): void {
+    if (
+      cliente.TipoDocumento === TIPO_DNI &&
+      !categoriaEsConsumidorFinal(cliente.CategoriaIva, descripcionCategoriaActual())
+    ) {
+      cliente.TipoDocumento = TIPO_CUIT;
+    }
+  }
+
+  $: esConsumidorFinal = categoriaEsConsumidorFinal(
+    cliente?.CategoriaIva,
+    categoriasIva.find((c) => c.Codigo === cliente?.CategoriaIva)?.Descripcion
+  );
+  $: esDni = cliente?.TipoDocumento === TIPO_DNI;
   $: clienteActivo = cliente?.Activo === 1;
   $: if (cliente && typeof clienteActivo !== 'undefined') {
     cliente.Activo = clienteActivo ? 1 : 0;
@@ -252,34 +311,52 @@
 </script>
 
 <svelte:head>
-  <title>{isEditing ? 'Editar' : 'Nuevo'} Cliente</title>
+  <title>{tituloPestana}</title>
 </svelte:head>
 
 <div class="container mx-auto p-4">
   <div class="bg-white p-6 rounded-lg shadow-md">
-    <h1 class="text-2xl font-bold mb-6">{isEditing ? 'Editar' : 'Nuevo'} Cliente</h1>
-    
-    {#if error}
-      <div class="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-        <p class="font-medium">{error}</p>
-        {#if errorDetalle}
-          <p class="mt-1 text-sm text-red-600/80 break-words">{errorDetalle}</p>
-        {/if}
-      </div>
-    {/if}
-    
-    {#if successMessage}
-      <div class="mb-4 p-3 bg-green-100 border border-green-400 text-green-700 rounded">
-        {successMessage}
-      </div>
-    {/if}
-    
     {#if loading}
       <div class="flex justify-center items-center h-40">
         <div class="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
       </div>
     {:else}
       <form on:submit={handleSubmit}>
+        <div class="sticky top-0 z-20 -mx-6 -mt-6 mb-6 flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-6 py-2">
+          <h1 class="truncate text-lg font-bold">{isEditing ? 'Editar' : 'Nuevo'} Cliente</h1>
+          <div class="flex shrink-0 gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              on:click={() => goto('/clientes')}
+              disabled={loading}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              type="submit"
+              disabled={loading}
+            >
+              {loading ? 'Guardando...' : 'Guardar'}
+            </Button>
+          </div>
+        </div>
+        {#if error}
+          <div class="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
+            <p class="font-medium">{error}</p>
+            {#if errorDetalle}
+              <p class="mt-1 text-sm text-red-600/80 break-words">{errorDetalle}</p>
+            {/if}
+          </div>
+        {/if}
+        {#if successMessage}
+          <div class="mb-4 p-3 bg-green-100 border border-green-400 text-green-700 rounded">
+            {successMessage}
+          </div>
+        {/if}
         <div class="space-y-6">
           <!-- Datos principales - Sección 1 -->
           <div>
@@ -340,6 +417,7 @@
                 <select
                   id="categoriaIva"
                   bind:value={cliente.CategoriaIva}
+                  on:change={alCambiarCategoriaIva}
                   required
                   class="w-full px-3 py-2 border {formErrors.CategoriaIva ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
@@ -354,15 +432,39 @@
               </div>
               
               <div>
+                <label for="tipoDocumento" class="block text-sm font-medium text-gray-700 mb-1">
+                  Tipo de documento
+                </label>
+                <select
+                  id="tipoDocumento"
+                  bind:value={cliente.TipoDocumento}
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value={TIPO_CUIT}>CUIT</option>
+                  <option value={TIPO_DNI} disabled={!esConsumidorFinal}>
+                    DNI{esConsumidorFinal ? '' : ' (solo consumidor final)'}
+                  </option>
+                  {#if cliente.TipoDocumento === '86'}
+                    <option value="86">CUIL</option>
+                  {/if}
+                  {#if cliente.TipoDocumento === '99'}
+                    <option value="99">Sin identificar</option>
+                  {/if}
+                </select>
+              </div>
+
+              <div>
                 <label for="cuit" class="block text-sm font-medium text-gray-700 mb-1">
-                  CUIT *
+                  {esDni ? 'DNI' : 'CUIT'} *
                 </label>
                 <input
                   type="text"
                   id="cuit"
                   bind:value={cliente.Cuit}
-                  required
-                  maxlength="11"
+                  required={cliente.TipoDocumento !== '99'}
+                  maxlength={esDni ? 8 : 11}
+                  inputmode="numeric"
+                  placeholder={esDni ? '7 u 8 dígitos' : '11 dígitos'}
                   class="w-full px-3 py-2 border {formErrors.Cuit ? 'border-red-500' : 'border-gray-300'} rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 {#if formErrors.Cuit}
@@ -770,23 +872,6 @@
           </div>
         {/if}
 
-        <div class="flex justify-between pt-6">
-          <Button
-            variant="secondary"
-            type="button"
-            on:click={() => goto('/clientes')}
-            disabled={loading}
-          >
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={loading}
-          >
-            {loading ? 'Guardando...' : 'Guardar'}
-          </Button>
-        </div>
       </form>
     {/if}
   </div>
