@@ -313,9 +313,6 @@ exports.crearFactura = async (req, res) => {
     const connection = req.db;
     await FacturaService.ensurePagoTipoLargo(connection);
 
-    // Crear transacción usando la conexión de la empresa específica
-    t = await connection.transaction();
-    
     // Usar la fecha exacta que viene del frontend
     if (!facturaData.Fecha) {
       facturaData.Fecha = new Date().toISOString().split('T')[0];
@@ -323,7 +320,7 @@ exports.crearFactura = async (req, res) => {
     } else {
       console.log('Usando fecha del frontend:', facturaData.Fecha);
     }
-    
+
     // Completar los campos necesarios
     facturaData.PagoTipo = facturaData.FormaPagoCodigo;
     delete facturaData.FormaPagoCodigo;
@@ -334,6 +331,18 @@ exports.crearFactura = async (req, res) => {
     facturaData.ListaNumero = facturaData.ListaPrecio;
     delete facturaData.ListaPrecio;
     facturaData.CodigoUsuario = "admin";
+
+    // Fuera de la transacción: esta lectura pide otra conexión y, con el pool ocupado, corta a los 30s.
+    facturaData.Items = await articuloSubproductoService.expandirItemsFactura(
+      facturaData.Items,
+      { Articulo },
+      facturaData.ListaNumero || '1',
+      connection
+    );
+    aplicarTotalesAFactura(facturaData);
+
+    // Crear transacción usando la conexión de la empresa específica
+    t = await connection.transaction();
 
     const codigoCliente = String(facturaData.ClienteCodigo || "").trim().toUpperCase();
     if (codigoCliente === "CF" || !codigoCliente) {
@@ -353,14 +362,6 @@ exports.crearFactura = async (req, res) => {
         return res.status(400).json({ message: mensajeLegal });
       }
     }
-
-    facturaData.Items = await articuloSubproductoService.expandirItemsFactura(
-      facturaData.Items,
-      { Articulo },
-      facturaData.ListaNumero || facturaData.ListaPrecio || '1',
-      connection
-    );
-    aplicarTotalesAFactura(facturaData);
 
     // Verificar si el tipo de pago aplica saldo
     const { TipoDePago } = req.models;
